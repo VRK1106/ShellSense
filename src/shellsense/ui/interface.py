@@ -610,7 +610,13 @@ class ShellSenseUI(QWidget):
         self.snooze_timer(val)
 
     def show_result_message(self, text, show_actions=True, auto_hide=False):
-        self.result_label.setText(text)
+        # Keep the question visible (the input is cleared after Enter): small muted echo above the answer.
+        echo = ""
+        q_echo = (getattr(self, "last_query", "") or "").strip()
+        if q_echo and text != "Thinking..." and len(q_echo) <= 80:
+            import html as _html
+            echo = f"<span style='color: #64748b; font-size: 12px;'>{_html.escape(q_echo)}</span><br>"
+        self.result_label.setText(echo + text)
         self.result_label.setVisible(True)
         if hasattr(self, 'divider'):
             self.divider.setVisible(True)
@@ -2195,7 +2201,7 @@ class ShellSenseUI(QWidget):
             confirm_dialog = DestructiveConfirmDialog("System Tuning", tuner_preview, self)
             if confirm_dialog.exec() != QDialog.DialogCode.Accepted:
                 self.show_result_message(
-                    f"<span style='color: #94a3b8;'>Action cancelled:</span> {tuner_preview}",
+                    f"<span style='color: #94a3b8;'>Cancelled:</span> {tuner_preview.replace('Press Enter to ', '')}",
                     show_actions=False,
                     auto_hide=True
                 )
@@ -2397,6 +2403,16 @@ class ShellSenseUI(QWidget):
         self.last_category = f"ML Intent: {intent}"
         logger.info(f"Brain predicted intent '{intent}' with confidence {confidence:.2f} for query '{user_text}'")
         
+        if intent in ("MODEL_UNAVAILABLE", "NEUTRAL") or confidence < 0.15:
+            self.show_result_message(
+                "<span style='color: #fbbf24;'>Not sure what you mean.</span> Try "
+                "<code>15 eur to inr</code> · <code>5 feet in cm</code> · <code>20% of 80</code> · "
+                "<code>timer 5 min</code>",
+                show_actions=False,
+                auto_hide=False
+            )
+            return
+
         if confidence < 0.35:
             logger.warning(f"Rejected low-confidence match: '{intent}' (confidence: {confidence:.2f} < 0.35)")
             self.show_result_message(
