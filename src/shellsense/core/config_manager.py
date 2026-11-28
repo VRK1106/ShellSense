@@ -17,6 +17,8 @@ key_file_paths = [
 ]
 
 FIREBASE_TIMEOUT_SECONDS = 5.0
+# Cloud sync is OFF. Everything is stored locally. Opt in only with SHELLSENSE_CLOUD_SYNC=1.
+CLOUD_SYNC_ENABLED = os.environ.get("SHELLSENSE_CLOUD_SYNC") == "1"
 db = None
 cred = None
 _firebase_lock = threading.Lock()
@@ -24,6 +26,8 @@ _firebase_init_attempted = False
 
 
 def _has_firebase_config() -> bool:
+    if not CLOUD_SYNC_ENABLED:
+        return False
     if db is not None:
         return True
     if _firebase_init_attempted:
@@ -35,6 +39,8 @@ def _has_firebase_config() -> bool:
 
 def _get_firestore_db():
     global db, cred, _firebase_init_attempted
+    if not CLOUD_SYNC_ENABLED:
+        return None
     if db is not None:
         return db
     with _firebase_lock:

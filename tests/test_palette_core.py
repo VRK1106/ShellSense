@@ -160,3 +160,11 @@ def test_snippet_word_matching(monkeypatch):
     assert mp.evaluate_snippets("copy my college add")[0] is True
     ok, res = mp.evaluate_snippets("wifi password")
     assert ok and "hunter2" in res
+
+
+def test_cloud_sync_is_off_by_default():
+    import sys
+    from shellsense.core import config_manager as cm
+    assert cm.CLOUD_SYNC_ENABLED is False and cm._get_firestore_db() is None
+    cm.ConfigManager.get_snippets()
+    assert "firebase_admin" not in sys.modules
