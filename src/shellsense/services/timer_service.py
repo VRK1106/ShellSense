@@ -2,6 +2,7 @@ import math
 import re
 from typing import Any, Dict, List
 from shellsense.core.logger import logger
+from shellsense.services.phrasing import normalize_timer
 
 MIN_DURATION_MS = 1000
 MAX_DURATION_MS = 24 * 60 * 60 * 1000  # 24h in ms (safely below int32 max)
@@ -140,7 +141,7 @@ def evaluate_timer(query: str, execute: bool = False):
         return True, "Open Alarm: alarm"
 
     # Cancellation checks
-    if q in ('cancel timer', 'stop timer', 'clear timer', 'cancel timers', 'stop timers'):
+    if re.fullmatch(r'(?:please\s+)?(?:cancel|stop|clear|delete|remove|kill|end)\s+(?:all\s+|the\s+|my\s+|every\s+)?(?:active\s+|running\s+)?timers?', q):
         if not execute:
             return True, "Press Enter to cancel all timers"
         return True, "Cancel Timers"
@@ -157,6 +158,15 @@ def evaluate_timer(query: str, execute: bool = False):
             if not execute:
                 return True, f"Press Enter to cancel timer '{task_query}'"
             return True, f"Cancel Timer Name: {task_query}"
+
+    # Everyday phrasings ("remind me in 5 min", "set a 10 minute timer", "timer 1h 30m") -> canonical form
+    canon = normalize_timer(q)
+    if canon == "alarm":
+        if not execute:
+            return True, "Press Enter to open alarm"
+        return True, "Open Alarm: alarm"
+    if canon:
+        q = canon
 
     unit_pat = r'((?:second|sec|minute|min|hour|hr)s?|s|m|h)'
 

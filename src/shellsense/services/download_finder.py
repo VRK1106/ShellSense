@@ -1,6 +1,7 @@
 import os
 import re
 from shellsense.core.logger import logger
+from shellsense.services.phrasing import normalize_download
 
 EXECUTABLE_EXTENSIONS = frozenset({
     '.exe', '.bat', '.cmd', '.msi', '.ps1', '.vbs', '.js', '.scr', '.lnk', '.com'
@@ -113,6 +114,7 @@ def evaluate_last_download(query: str, execute: bool = False):
         return False, None
 
     q = query.lower().strip()
+    q = normalize_download(q) or q      # "my latest download", "show the most recent downloaded file"
     
     # Match "open last download", "open last downloaded file", etc.
     open_match = re.match(r'^open\s+last\s+download(ed)?(\s+file)?$', q)

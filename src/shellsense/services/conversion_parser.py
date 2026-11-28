@@ -7,6 +7,7 @@ import threading
 import os
 import datetime
 from shellsense.core.logger import logger
+from shellsense.services.phrasing import normalize_conversion, parse_translation_request
 
 # Currency rates cache relative to USD (1.0 USD = X Currency)
 STATIC_CURRENCY_RATES = {
@@ -21,7 +22,12 @@ STATIC_CURRENCY_RATES = {
     "SGD": 1.35,
     "CHF": 0.89,
     "AED": 3.67,
-    "SAR": 3.75
+    "SAR": 3.75,
+    "QAR": 3.64, "KWD": 0.31, "BHD": 0.376, "OMR": 0.385,
+    "KRW": 1380.0, "MXN": 19.5, "BRL": 5.5, "ZAR": 18.0, "NZD": 1.65, "HKD": 7.8,
+    "SEK": 10.0, "NOK": 10.5, "DKK": 6.9, "PLN": 3.8, "RUB": 90.0, "TRY": 40.0,
+    "THB": 33.0, "MYR": 4.4, "IDR": 16300.0, "PKR": 280.0, "BDT": 122.0, "LKR": 300.0,
+    "NPR": 134.0, "ILS": 3.5, "PHP": 57.0, "VND": 25500.0, "EGP": 50.0
 }
 
 CURRENCY_RATES = STATIC_CURRENCY_RATES.copy()
@@ -114,11 +120,27 @@ TIMEZONE_OFFSETS = {
     "AEST": 10.0, "AEDT": 11.0,
     "ACST": 9.5, "ACDT": 10.5,
     "AWST": 8.0,
-    "NZST": 12.0, "NZDT": 13.0
+    "NZST": 12.0, "NZDT": 13.0,
+    "GST": 4.0, "MSK": 3.0, "SAST": 2.0, "EAT": 3.0, "WAT": 1.0, "ICT": 7.0, "PHT": 8.0,
+    "WIB": 7.0, "BRT": -3.0, "NZ": 12.0,
 }
+
+
+def _eu_dst(now_utc) -> bool:
+    """EU summer time: last Sunday of March 01:00 UTC to last Sunday of October 01:00 UTC."""
+    def last_sunday(year, month):
+        d = datetime.date(year, month, 31 if month in (3, 10) else 30)
+        return d - datetime.timedelta(days=(d.weekday() + 1) % 7)
+    y = now_utc.year
+    start = datetime.datetime.combine(last_sunday(y, 3), datetime.time(1), tzinfo=datetime.timezone.utc)
+    end = datetime.datetime.combine(last_sunday(y, 10), datetime.time(1), tzinfo=datetime.timezone.utc)
+    return start <= now_utc < end
 
 def get_tz_offset(tz_name: str):
     tz = tz_name.upper()
+    if tz in ("UK", "CE", "EE"):          # DST-aware regions (London, Paris/Berlin, Athens/Helsinki)
+        base = {"UK": 0.0, "CE": 1.0, "EE": 2.0}[tz]
+        return base + (1.0 if _eu_dst(datetime.datetime.now(datetime.timezone.utc)) else 0.0)
     if tz in ("ET", "CT", "MT", "PT", "AET", "AT"):
         try:
             from zoneinfo import ZoneInfo
@@ -251,6 +273,38 @@ UNIT_CATEGORIES = {
     }
 }
 
+
+# Extra units people commonly ask for (kept next to the base table so one lookup serves all)
+UNIT_CATEGORIES["length"]["factors"].update({"nmi": 1852.0})
+UNIT_CATEGORIES["weight"]["factors"].update({
+    "mg": 0.001, "tonne": 1_000_000.0, "quintal": 100_000.0, "stone": 6350.29318})
+UNIT_CATEGORIES["volume"]["factors"].update({
+    "tbsp": 0.0147868, "tsp": 0.00492892, "fl oz": 0.0295735})
+UNIT_CATEGORIES["area"]["factors"].update({
+    "cent": 40.4686, "guntha": 101.17141})          # South-Asian land units (1 cent = 435.56 sq ft)
+UNIT_CATEGORIES["pressure"]["factors"].update({"mmhg": 133.322})
+UNIT_CATEGORIES["energy"] = {"base": "j", "factors": {
+    "j": 1.0, "kj": 1000.0, "cal": 4.184, "kcal": 4184.0, "kwh": 3_600_000.0, "btu": 1055.06}}
+UNIT_CATEGORIES["number"] = {"base": "unit", "factors": {
+    "thousand": 1e3, "lakh": 1e5, "million": 1e6, "crore": 1e7, "billion": 1e9}}
+# Data uses 1024 steps (what Windows shows for memory and files)
+UNIT_CATEGORIES["data"] = {"base": "byte", "factors": {
+    "bit": 0.125, "byte": 1.0, "kb": 1024.0, "mb": 1024.0 ** 2, "gb": 1024.0 ** 3, "tb": 1024.0 ** 4}}
+UNIT_CATEGORIES["time"] = {"base": "second", "factors": {
+    "ms": 0.001, "second": 1.0, "minute": 60.0, "hour": 3600.0, "day": 86400.0, "week": 604800.0,
+    "month": 2629800.0, "year": 31557600.0}}      # month = 30.4375 days, year = 365.25 days
+
+# Nicer names in the answer ("6.21 miles", "5.5 feet")
+_PLURAL = {"mile": "miles", "foot": "feet", "inch": "inches", "yard": "yards", "gallon": "gallons",
+           "quart": "quarts", "pint": "pints", "cup": "cups", "knot": "knots", "acre": "acres",
+           "hectare": "hectares", "tonne": "tonnes", "second": "seconds", "minute": "minutes",
+           "hour": "hours", "day": "days", "week": "weeks", "month": "months", "year": "years",
+           "byte": "bytes", "bit": "bits", "tbsp": "tbsp", "tsp": "tsp"}
+
+
+def _display_unit(unit: str, value: float) -> str:
+    return _PLURAL.get(unit, unit) if abs(value - 1.0) > 1e-9 else unit
+
 # Temperature mapping helper
 TEMP_MAPPINGS = {
     "c": "c", "celsius": "c", "centigrade": "c", "°c": "c",
@@ -332,7 +386,13 @@ LANGUAGE_CODES = {
     "chinese": "zh", "china": "zh", "zh": "zh",
     "hindi": "hi", "india": "hi", "hi": "hi",
     "english": "en", "uk": "en", "us": "en", "en": "en",
-    "tamil": "ta", "ta": "ta"
+    "tamil": "ta", "ta": "ta",
+    "korean": "ko", "arabic": "ar", "russian": "ru", "bengali": "bn", "bangla": "bn", "urdu": "ur",
+    "telugu": "te", "marathi": "mr", "gujarati": "gu", "punjabi": "pa", "malayalam": "ml", "kannada": "kn",
+    "turkish": "tr", "dutch": "nl", "thai": "th", "vietnamese": "vi", "indonesian": "id", "swedish": "sv",
+    "greek": "el", "polish": "pl", "hebrew": "he", "nepali": "ne", "filipino": "tl", "tagalog": "tl",
+    "ukrainian": "uk-ua", "romanian": "ro", "czech": "cs", "hungarian": "hu", "finnish": "fi", "norwegian": "no",
+    "danish": "da", "swahili": "sw", "persian": "fa", "farsi": "fa", "malay": "ms"
 }
 
 TRANSLITERATION_MAP = {
@@ -394,6 +454,9 @@ def evaluate_conversion(query: str):
         if q == "currency":
             ensure_rates_loaded()
         return True, f"Open Conversion: {q}"
+
+    # Understand everyday phrasing ("15 euro in rupees", "how many cm in an inch", "5 lakh inr to usd")
+    q = normalize_conversion(q)
 
     # 1. Base / Number System conversions (e.g. "hex ff to binary")
     base_match = re.match(
@@ -464,6 +527,9 @@ def evaluate_conversion(query: str):
         
         # Check if either currency is a recognized currency code
         if src_curr in CURRENCY_RATES or dest_curr in CURRENCY_RATES:
+            for code in (src_curr, dest_curr):
+                if code not in CURRENCY_RATES:
+                    return True, f"Error: Unknown currency '{code}'"
             ensure_rates_loaded()
             src_rate = CURRENCY_RATES.get(src_curr)
             dest_rate = CURRENCY_RATES.get(dest_curr)
@@ -478,7 +544,8 @@ def evaluate_conversion(query: str):
                 usd_val = val / src_rate
                 converted = usd_val * dest_rate
                 rate = dest_rate / src_rate
-                return True, f"{converted:.2f} {dest_curr} (1 {src_curr} = {rate:.4f} {dest_curr})"
+                rate_str = f"{rate:.4f}" if rate >= 0.01 else f"{rate:.6g}"
+                return True, f"{converted:,.2f} {dest_curr} (1 {src_curr} = {rate_str} {dest_curr})"
             except (ZeroDivisionError, ValueError):
                 return True, f"Error: Exchange rate unavailable for {src_curr} to {dest_curr}"
 
@@ -573,6 +640,12 @@ def evaluate_conversion(query: str):
         src_unit = src_unit.strip()
         dest_unit = dest_unit.strip()
         
+        # "180 cm in feet and inches" -> "5 ft 10.87 in"
+        if dest_unit == "ftin" and src_unit in UNIT_CATEGORIES["length"]["factors"]:
+            total_in = val * UNIT_CATEGORIES["length"]["factors"][src_unit] / 0.0254
+            feet, inches = divmod(round(total_in, 2), 12)
+            return True, f"{int(feet)} ft {format_converted_value(inches)} in"
+
         # Search across all categories
         for category, config in UNIT_CATEGORIES.items():
             factors = config["factors"]
@@ -584,7 +657,7 @@ def evaluate_conversion(query: str):
                 # Format rounding nicely with significant-digit formatting for small/large values
                 res_str = format_converted_value(converted)
                 
-                return True, f"{res_str} {dest_unit}"
+                return True, f"{res_str} {_display_unit(dest_unit, converted)}"
 
     # Fallback: if only a value and source unit are given without a target, convert to a default unit per category
     single_match = re.match(r'^(\d+(?:\.\d+)?)\s*([a-zA-Z0-9]+)$', q)
@@ -637,9 +710,17 @@ def evaluate_translation(query: str, execute: bool = False):
     if q in ("translate", "translation", "translate language", "translation pane"):
         return True, "Open Translation: translation"
     
+    # Only treat the query as a translation when it is phrased like one ("hello in spanish",
+    # "how do you say thank you in french"); a language word elsewhere ("open spanish notes") is not.
+    req = parse_translation_request(q, [k for k in LANGUAGE_CODES if len(k) > 2 or k in ("es", "fr", "de", "pt", "ja", "zh", "hi", "en", "ta", "it")])
+    if req is None:
+        return False, None
+    _phrase, _src, _dst = req
+    q = f"translate {_phrase} from {_src} to {_dst}" if _src else f"translate {_phrase} to {_dst}"
+
     # Supported languages
-    full_languages = ["spanish", "french", "german", "italian", "portuguese", "japanese", "chinese", "hindi", "english", "tamil"]
-    short_codes = ["es", "fr", "de", "pt", "ja", "zh", "hi", "en", "ta"]
+    full_languages = [k for k in LANGUAGE_CODES if len(k) > 2 and k not in ("spain", "france", "germany", "italy", "portugal", "japan", "china", "india", "uk", "us")]
+    short_codes = ["es", "fr", "de", "pt", "ja", "zh", "hi", "en", "ta"]   # "it" handled specially below
     
     # 1. Find all language tokens in the query
     found_langs = [] # list of (start_index, end_index, lang_name, lang_code)

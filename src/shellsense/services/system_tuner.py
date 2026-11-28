@@ -4,6 +4,7 @@ import re
 import stat
 import winreg
 from shellsense.core.logger import logger
+from shellsense.services.phrasing import normalize_tuner
 
 def is_admin() -> bool:
     try:
@@ -209,6 +210,9 @@ def clean_temp_files():
 
 def evaluate_system_tuner(query: str, execute: bool = False):
     q = query.lower().strip()
+    canon = normalize_tuner(q)            # "my pc is laggy", "stop chrome from starting at startup", ...
+    if canon:
+        q = canon
     
     clean_phrases = (
         "clean my temp files", "clean temp files", "clean temp", "clean temp cache", "free temp space",

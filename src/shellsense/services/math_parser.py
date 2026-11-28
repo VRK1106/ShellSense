@@ -4,6 +4,7 @@ import math
 import os
 import json
 from shellsense.core.logger import logger
+from shellsense.services.phrasing import normalize_math
 
 MAX_QUERY_LENGTH = 1000
 MAX_EXPR_LENGTH = 256
@@ -14,18 +15,48 @@ MAX_AST_DEPTH = 32
 MAX_AST_NODES = 128
 
 SAFE_MATH_CONSTANTS = {'pi', 'e'}
-SAFE_MATH_CALLABLES = {'abs', 'round', 'pow', 'sqrt', 'sin', 'cos', 'tan', 'log', 'log10', 'exp'}
+SAFE_MATH_CALLABLES = {'abs', 'round', 'pow', 'sqrt', 'sin', 'cos', 'tan', 'log', 'log10', 'log2', 'ln',
+                       'exp', 'factorial', 'cbrt'}
+
+def _sin_deg(x):
+    return math.sin(math.radians(x))
+
+
+def _cos_deg(x):
+    return math.cos(math.radians(x))
+
+
+def _tan_deg(x):
+    if abs(math.cos(math.radians(x))) < 1e-12:
+        raise ValueError("math domain error")
+    return math.tan(math.radians(x))
+
+
+def _factorial(n):
+    if isinstance(n, float) and n.is_integer():
+        n = int(n)
+    if not isinstance(n, int) or n < 0:
+        raise ValueError("math domain error")
+    if n > 170:
+        raise OverflowError("Result too large")
+    return math.factorial(n)
+
 
 SAFE_MATH_DICT = {
     'abs': abs,
     'round': round,
     'pow': math.pow,
     'sqrt': math.sqrt,
-    'sin': math.sin,
-    'cos': math.cos,
-    'tan': math.tan,
-    'log': math.log,
+    # Everyday-calculator conventions: trig in degrees, log = base 10, ln = natural log
+    'sin': _sin_deg,
+    'cos': _cos_deg,
+    'tan': _tan_deg,
+    'log': math.log10,
     'log10': math.log10,
+    'log2': math.log2,
+    'ln': math.log,
+    'factorial': _factorial,
+    'cbrt': lambda x: math.copysign(abs(x) ** (1.0 / 3.0), x),
     'exp': math.exp,
     'pi': math.pi,
     'e': math.e,
@@ -153,7 +184,7 @@ def clean_query(query: str) -> str:
     return q
 
 def translate_to_expression(query: str) -> str:
-    q = clean_query(query)
+    q = normalize_math(clean_query(query))
     
     # 1. Percentage: X % of Y or X percent of Y or X percentage of Y
     q = re.sub(r'(\d+(?:\.\d+)?)\s*(?:%|percent|percentage)\s+of\s+(\d+(?:\.\d+)?)', r'((\1 / 100) * \2)', q)
