@@ -1039,59 +1039,16 @@ class ShellSenseUI(QWidget):
             
         self.show_snooze_panel(task)
     def register_session_notifications(self):
+        # No WTS/nativeEvent hooks: overriding QWidget.nativeEvent crashes PyQt6 (access violation in
+        # QtCore when the native window is created). The native RegisterHotKey survives lock/unlock/sleep,
+        # so only the fallback keyboard hook needs the periodic watchdog below.
         registered = False
-        try:
-            hwnd = self.winId()
-            if not hwnd:
-                logger.error("No valid HWND found for session notifications.")
-            else:
-                # Explicitly define ctypes signature to prevent 64-bit truncation crashes
-                wtsapi32 = windll.wtsapi32
-                wtsapi32.WTSRegisterSessionNotification.argtypes = [wintypes.HWND, wintypes.DWORD]
-                wtsapi32.WTSRegisterSessionNotification.restype = wintypes.BOOL
-                
-                success = wtsapi32.WTSRegisterSessionNotification(int(hwnd), NOTIFY_FOR_THIS_SESSION)
-                if success:
-                    logger.info("Registered for Windows session notifications.")
-                    registered = True
-                else:
-                    logger.warning("WTSRegisterSessionNotification returned False.")
-        except Exception as e:
-            logger.error(f"Failed to register session notification: {e}")
-
         native_ok = getattr(getattr(self, 'native_hotkey', None), 'registered', False)
         if not registered and not native_ok and hasattr(self, 'hotkey_timer') and not self.hotkey_timer.isActive():
             logger.info("Starting 10-minute fallback hotkey watchdog timer.")
             self.hotkey_timer.start(600000)
         return registered
 
-    def nativeEvent(self, eventType, message):
-        try:
-            event_bytes = bytes(eventType)
-        except Exception:
-            event_bytes = b""
-            
-        if event_bytes == b"windows_generic_MSG" and message:
-            try:
-                addr = int(message)
-                if addr > 0:
-                    msg = wintypes.MSG.from_address(addr)
-                    if msg.message == WM_WTSSESSION_CHANGE and msg.wParam == WTS_SESSION_UNLOCK:
-                        logger.info("Windows Unlock detected! Refreshing hotkey.")
-                        self.refresh_hotkey(force=True)
-                    elif msg.message == WM_POWERBROADCAST and msg.wParam in (PBT_APMRESUMESUSPEND, PBT_APMRESUMEAUTOMATIC):
-                        logger.info("Windows Resume detected! Refreshing hotkey.")
-                        self.refresh_hotkey(force=True)
-            except Exception as e:
-                logger.error(f"Error parsing native MSG: {e}")
-                
-        try:
-            is_handled, res = super().nativeEvent(eventType, message)
-            return is_handled, res
-        except Exception as e:
-            logger.error(f"Exception in super().nativeEvent: {e}")
-            return False, 0
-    
     def _notify_hotkey_conflict(self):
         """Tell the user once when Ctrl+Shift+Space is owned by another app or an input method."""
         if getattr(self, "_hotkey_conflict_shown", False):
