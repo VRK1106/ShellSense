@@ -1,126 +1,240 @@
+import copy
 import json
 import os
-import firebase_admin
-from firebase_admin import credentials, firestore
-from .config import SNIPPETS_PATH, FILE_SHORTCUTS_PATH, COMMANDS_PATH
+import shutil
+import tempfile
+import threading
+import time
+from .config import SNIPPETS_PATH, FILE_SHORTCUTS_PATH, COMMANDS_PATH, USER_DIR
+from .logger import logger
 
-# Initialize Firebase if credentials or key file are provided
+# Lazy Firebase configuration (initialized only in background threads when needed)
 FIREBASE_CREDENTIALS = os.environ.get("FIREBASE_CREDENTIALS")
 key_file_paths = [
     os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))), "firebase_key.json"),
-    "firebase_key.json"
+    os.path.join(USER_DIR, "firebase_key.json"),
+    "firebase_key.json",
 ]
 
+FIREBASE_TIMEOUT_SECONDS = 5.0
 db = None
 cred = None
+_firebase_lock = threading.Lock()
+_firebase_init_attempted = False
 
-if FIREBASE_CREDENTIALS:
-    try:
-        cred_dict = json.loads(FIREBASE_CREDENTIALS)
-        cred = credentials.Certificate(cred_dict)
-    except Exception as e:
-        print(f"Failed to load FIREBASE_CREDENTIALS from env: {e}")
-else:
-    for kp in key_file_paths:
-        if os.path.exists(kp):
+
+def _has_firebase_config() -> bool:
+    if db is not None:
+        return True
+    if _firebase_init_attempted:
+        return False
+    if os.environ.get("FIREBASE_CREDENTIALS") or FIREBASE_CREDENTIALS:
+        return True
+    return any(os.path.exists(kp) for kp in key_file_paths)
+
+
+def _get_firestore_db():
+    global db, cred, _firebase_init_attempted
+    if db is not None:
+        return db
+    with _firebase_lock:
+        if db is not None:
+            return db
+        if _firebase_init_attempted:
+            return None
+        _firebase_init_attempted = True
+
+        try:
+            import firebase_admin
+            from firebase_admin import credentials, firestore
+        except Exception as e:
+            logger.info(f"Firebase SDK unavailable, running locally: {e}")
+            return None
+
+        env_creds = os.environ.get("FIREBASE_CREDENTIALS") or FIREBASE_CREDENTIALS
+        loaded_cred = None
+        if env_creds:
             try:
-                cred = credentials.Certificate(kp)
-                break
+                cred_dict = json.loads(env_creds)
+                loaded_cred = credentials.Certificate(cred_dict)
             except Exception as e:
-                print(f"Failed to load key from {kp}: {e}")
+                logger.warning(f"Failed to load FIREBASE_CREDENTIALS from env: {e}")
+        else:
+            for kp in key_file_paths:
+                if os.path.exists(kp):
+                    try:
+                        loaded_cred = credentials.Certificate(kp)
+                        break
+                    except Exception as e:
+                        logger.warning(f"Failed to load key from {kp}: {e}")
 
-if cred:
-    try:
-        if not firebase_admin._apps:
-            firebase_admin.initialize_app(cred)
-        db = firestore.client()
-        print("Firebase initialized successfully.")
-    except Exception as e:
-        print(f"Failed to initialize Firebase: {e}")
+        if not loaded_cred:
+            return None
+
+        try:
+            if not firebase_admin._apps:
+                firebase_admin.initialize_app(loaded_cred)
+            cred = loaded_cred
+            db = firestore.client()
+            logger.info("Firebase initialized successfully.")
+            return db
+        except Exception as e:
+            logger.warning(f"Failed to initialize Firebase, continuing locally: {e}")
+            return None
+
 
 class ConfigManager:
-    @staticmethod
-    def read_data(local_path, collection_name, doc_id="default", default_data=None):
+    _sync_threads = {}
+    _last_sync = {}
+    _file_lock = threading.RLock()
+
+    @classmethod
+    def _read_json_file(cls, path):
+        if not os.path.exists(path):
+            return None
+        try:
+            with open(path, 'r', encoding='utf-8') as f:
+                raw = f.read()
+            if not raw or not raw.strip():
+                logger.warning(f"Empty JSON file at {path}")
+                return None
+            parsed = json.loads(raw)
+            if not isinstance(parsed, dict):
+                logger.warning(f"Unexpected JSON root type in {path}: {type(parsed).__name__}")
+                return None
+            return parsed
+        except Exception as e:
+            logger.warning(f"Error reading local cache {path}: {e}")
+            return None
+
+    @classmethod
+    def _atomic_write_json(cls, local_path, data) -> bool:
+        tmp_path = None
+        try:
+            abs_path = os.path.abspath(local_path)
+            parent_dir = os.path.dirname(abs_path)
+            os.makedirs(parent_dir, exist_ok=True)
+            bak_path = abs_path + ".bak"
+
+            with cls._file_lock:
+                if os.path.exists(abs_path):
+                    existing = cls._read_json_file(abs_path)
+                    if existing is not None:
+                        try:
+                            shutil.copyfile(abs_path, bak_path)
+                        except Exception as bak_err:
+                            logger.warning(f"Failed to update backup {bak_path}: {bak_err}")
+
+                fd, tmp_path = tempfile.mkstemp(
+                    dir=parent_dir,
+                    prefix=os.path.basename(abs_path) + ".",
+                    suffix=".tmp",
+                )
+                try:
+                    f = os.fdopen(fd, 'w', encoding='utf-8')
+                except Exception:
+                    os.close(fd)
+                    raise
+                with f:
+                    json.dump(data, f, indent=4)
+                    f.flush()
+                    os.fsync(f.fileno())
+
+                os.replace(tmp_path, abs_path)
+                tmp_path = None
+
+                if not os.path.exists(bak_path):
+                    try:
+                        shutil.copyfile(abs_path, bak_path)
+                    except Exception as bak_err:
+                        logger.warning(f"Failed to create initial backup {bak_path}: {bak_err}")
+            return True
+        except Exception as e:
+            logger.error(f"Error writing local {local_path}: {e}")
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except Exception:
+                    pass
+            return False
+
+    @classmethod
+    def _async_sync_from_firebase(cls, local_path, collection_name, doc_id, default_data):
+        key = f"{collection_name}:{doc_id}"
+        if cls._sync_threads.get(key) and cls._sync_threads[key].is_alive():
+            return
+        # Throttle: autocomplete reads config on every keystroke; sync at most once a minute per key.
+        now = time.monotonic()
+        if now - cls._last_sync.get(key, -1e9) < 60:
+            return
+        cls._last_sync[key] = now
+
+        def _worker():
+            try:
+                firestore_db = _get_firestore_db()
+                if firestore_db is None:
+                    return
+                doc_ref = firestore_db.collection(collection_name).document(doc_id)
+                doc = doc_ref.get(timeout=FIREBASE_TIMEOUT_SECONDS)
+                if doc.exists:
+                    remote_data = (doc.to_dict() or {}).get("data", {})
+                    if isinstance(remote_data, dict) and remote_data:
+                        cls._atomic_write_json(local_path, remote_data)
+                elif default_data:
+                    doc_ref.set({"data": default_data}, timeout=FIREBASE_TIMEOUT_SECONDS)
+            except Exception as ex:
+                logger.warning(f"Background Firebase sync failed for {collection_name}: {ex}")
+
+        t = threading.Thread(target=_worker, daemon=True)
+        cls._sync_threads[key] = t
+        t.start()
+
+    @classmethod
+    def read_data(cls, local_path, collection_name, doc_id="default", default_data=None):
         if default_data is None:
             default_data = {}
-            
-        if db:
-            try:
-                doc_ref = db.collection(collection_name).document(doc_id)
-                doc = doc_ref.get()
-                if doc.exists:
-                    data = doc.to_dict().get("data", {})
-                    # Keep local file in sync as backup/cache
-                    try:
-                        with open(local_path, 'w', encoding='utf-8') as f:
-                            json.dump(data, f, indent=4)
-                    except Exception:
-                        pass
-                    return data
-                
-                # If document doesn't exist in Firebase, initialize it with default data
-                if default_data:
-                    doc_ref.set({"data": default_data})
-                    try:
-                        with open(local_path, 'w', encoding='utf-8') as f:
-                            json.dump(default_data, f, indent=4)
-                    except Exception:
-                        pass
-                    return default_data
-                    
-                return {}
-            except Exception as e:
-                print(f"Error reading from Firebase ({collection_name}): {e}")
-                # Fallback to local file if Firebase read fails
-                if os.path.exists(local_path):
-                    try:
-                        with open(local_path, 'r', encoding='utf-8') as f:
-                            return json.load(f)
-                    except Exception:
-                        return default_data
-                
-                if default_data:
-                    try:
-                        with open(local_path, 'w', encoding='utf-8') as f:
-                            json.dump(default_data, f, indent=4)
-                    except Exception:
-                        pass
-                return default_data
-        else:
-            if not os.path.exists(local_path):
-                if default_data:
-                    try:
-                        # Ensure directory exists
-                        os.makedirs(os.path.dirname(local_path), exist_ok=True)
-                        with open(local_path, 'w', encoding='utf-8') as f:
-                            json.dump(default_data, f, indent=4)
-                    except Exception as e:
-                        print(f"Error writing default data to {local_path}: {e}")
-                return default_data
-            try:
-                with open(local_path, 'r', encoding='utf-8') as f:
-                    return json.load(f)
-            except Exception as e:
-                print(f"Error reading {local_path}: {e}")
-                return default_data
 
-    @staticmethod
-    def write_data(local_path, collection_name, data, doc_id="default"):
-        # Always write local file first
-        try:
-            with open(local_path, 'w', encoding='utf-8') as f:
-                json.dump(data, f, indent=4)
-        except Exception as e:
-            print(f"Error writing local {local_path}: {e}")
+        bak_path = os.path.abspath(local_path) + ".bak"
+        with cls._file_lock:
+            # 1. Immediate local cache read (sub-millisecond instant UI)
+            data = cls._read_json_file(local_path)
 
-        if db:
-            try:
-                doc_ref = db.collection(collection_name).document(doc_id)
-                doc_ref.set({"data": data})
-                return True
-            except Exception as e:
-                print(f"Error writing to Firebase ({collection_name}): {e}")
-                return False
+            # 2. Fallback to .bak copy if missing, empty, or corrupt
+            if data is None and os.path.exists(bak_path):
+                data = cls._read_json_file(bak_path)
+                if data is not None:
+                    logger.warning(f"Recovered {local_path} from backup {bak_path}")
+                    cls._atomic_write_json(local_path, data)
+
+            # 3. If no valid local or backup file exists, initialize with default data
+            if data is None:
+                data = copy.deepcopy(default_data)
+                if default_data:
+                    cls._atomic_write_json(local_path, data)
+
+        # 4. Non-blocking asynchronous sync from Firebase if configured
+        if _has_firebase_config():
+            cls._async_sync_from_firebase(local_path, collection_name, doc_id, default_data)
+
+        return data if data is not None else {}
+
+    @classmethod
+    def write_data(cls, local_path, collection_name, data, doc_id="default"):
+        # Always write local file atomically first
+        if not cls._atomic_write_json(local_path, data):
+            return False
+
+        if _has_firebase_config():
+            def _bg_write():
+                try:
+                    firestore_db = _get_firestore_db()
+                    if firestore_db is None:
+                        return
+                    doc_ref = firestore_db.collection(collection_name).document(doc_id)
+                    doc_ref.set({"data": data}, timeout=FIREBASE_TIMEOUT_SECONDS)
+                except Exception as e:
+                    logger.warning(f"Error writing to Firebase ({collection_name}): {e}")
+            threading.Thread(target=_bg_write, daemon=True).start()
         return True
 
     @classmethod

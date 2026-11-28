@@ -1,4 +1,8 @@
+import os
+import sys
+import threading
 from enum import Enum, auto
+from typing import Optional
 from PyQt6.QtWidgets import (
     QScrollArea, QLabel, QFrame, QLineEdit, QHBoxLayout, QVBoxLayout,
     QListWidget, QListWidgetItem, QSizePolicy, QFileDialog, QTabWidget,
@@ -8,6 +12,8 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, QPoint, QEvent, pyqtSignal, QThread, QTimer
 from PyQt6.QtGui import QMouseEvent, QKeyEvent, QColor
 from shellsense.core.logger import logger
+
+_ACTIVE_INFERENCE_WORKERS: set[QThread] = set()
 
 
 class CommandState(Enum):
@@ -60,27 +66,46 @@ class PromptInferenceWorker(QThread):
     command_syntax_ready = pyqtSignal(str, str)
     finished_inference = pyqtSignal()
 
-    def __init__(self, query: str, state: CommandState, parent=None):
+    def __init__(self, query: str, state: CommandState, parent=None, request_id: int = 0):
         super().__init__(parent)
         self.query = query
         self.state = state
+        self.request_id = request_id
+        self._cancel_event = threading.Event()
+
+    def cancel(self):
+        """Requests cooperative cancellation without terminating the thread."""
+        self._cancel_event.set()
+        self.requestInterruption()
+
+    def is_cancelled(self) -> bool:
+        return self._cancel_event.is_set() or self.isInterruptionRequested()
 
     def run(self):
+        if self.is_cancelled():
+            return
         self.started_inference.emit(self.query)
         try:
             from shellsense.services.local_model_service import LocalModelService
             svc = LocalModelService.get_instance()
+            if self.is_cancelled():
+                return
 
             if self.state == CommandState.IDLE:
                 candidates = svc.get_ranked_intent_candidates(self.query)
+                if self.is_cancelled():
+                    return
                 self.intent_candidates_ready.emit(self.query, candidates)
 
             elif self.state == CommandState.COMMAND_PROMPT:
                 raw_syntax = svc.generate_shell_syntax(self.query)
+                if self.is_cancelled():
+                    return
                 self.command_syntax_ready.emit(self.query, raw_syntax)
 
         except Exception as e:
-            logger.error(f"Inference worker error: {e}")
+            if not self.is_cancelled():
+                logger.error(f"Inference worker error: {e}")
         finally:
             self.finished_inference.emit()
 
@@ -187,20 +212,24 @@ class TokenizedLineEdit(QLineEdit):
         self.bar = bar
         self.setFrame(False)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         self.setStyleSheet("""
             QLineEdit {
                 background: transparent;
                 border: none;
                 color: #f8fafc;
-                font-size: 15px;
+                font-size: 14px;
                 font-family: 'Segoe UI Variable Text', 'Segoe UI', 'Inter', -apple-system, sans-serif;
-                padding: 4px 6px;
+                padding: 2px 6px 4px 6px;
+                min-height: 32px;
                 selection-background-color: rgba(59, 130, 246, 0.5);
             }
             QLineEdit:focus {
                 outline: none;
             }
         """)
+        self.ensurePolished()
+        self.setMinimumHeight(max(34, self.fontMetrics().height() + 12))
 
     def keyPressEvent(self, event: QKeyEvent):
         key = event.key()
@@ -258,7 +287,7 @@ class TokenizedBar(QFrame):
     returnPressed = return_pressed
     backspace_on_empty = pyqtSignal()
 
-    DEFAULT_PLACEHOLDER = "Search or type a natural language command (or / for modes)..."
+    DEFAULT_PLACEHOLDER = "Type a command, math, or conversion..."
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -271,9 +300,10 @@ class TokenizedBar(QFrame):
 
         # Dedicated QThread worker and debounce timer for model inference
         self._inference_worker = None
+        self._inference_request_id = 0
         self._inference_timer = QTimer(self)
         self._inference_timer.setSingleShot(True)
-        self._inference_timer.setInterval(80)
+        self._inference_timer.setInterval(150)
         self._inference_timer.timeout.connect(self._trigger_background_inference)
 
         self.initUI()
@@ -283,16 +313,17 @@ class TokenizedBar(QFrame):
         try:
             from shellsense.core.db import DatabaseManager
             db = DatabaseManager.get_instance()
-            db.save_entry(category, key, value)
-        except Exception:
-            pass
+            if not db.save_entry(category, key, value):
+                logger.warning(f"Failed to persist entry [{category}] '{key}'")
+        except Exception as e:
+            logger.error(f"Error persisting entry [{category}] '{key}': {e}")
 
     def initUI(self):
         self.setObjectName("TokenizedBar")
         
         # Zero-margin horizontal layout for tight alignment without jitter
         self.main_layout = QHBoxLayout(self)
-        self.main_layout.setContentsMargins(10, 4, 10, 4)
+        self.main_layout.setContentsMargins(10, 2, 10, 2)
         self.main_layout.setSpacing(8)
 
         # Sleek search icon on the far left
@@ -319,7 +350,7 @@ class TokenizedBar(QFrame):
             QFrame#TokenizedBar {
                 background: transparent;
                 border: none;
-                min-height: 40px;
+                min-height: 44px;
             }
         """)
 
@@ -337,8 +368,20 @@ class TokenizedBar(QFrame):
 
     # --- Slash Trigger & Model Inference Pipeline ---
 
+    def _cancel_inference_worker(self):
+        if self._inference_worker is not None and self._inference_worker.isRunning():
+            self._inference_worker.cancel()
+
+    def _cleanup_inference_worker(self, worker: PromptInferenceWorker):
+        _ACTIVE_INFERENCE_WORKERS.discard(worker)
+        if self._inference_worker is worker:
+            self._inference_worker = None
+
     def _on_text_changed(self, text: str):
         self.text_changed.emit(text)
+        self._inference_timer.stop()
+        self._inference_request_id += 1
+        self._cancel_inference_worker()
         trimmed = text.strip()
 
         # 1. Slash-trigger detection only active in IDLE state with leading '/'
@@ -362,7 +405,7 @@ class TokenizedBar(QFrame):
         # 2. Non-prefixed natural language in IDLE -> Trigger QThread Intent Classifier
         if self.state == CommandState.IDLE:
             if self._dropdown is not None and len(trimmed) >= 2 and not self._tokens:
-                self._inference_timer.start(80)
+                self._inference_timer.start(150)
             elif self._dropdown is not None:
                 self._dropdown.hide()
             return
@@ -370,7 +413,7 @@ class TokenizedBar(QFrame):
         # 3. Free-form command prompt in COMMAND_PROMPT -> Trigger QThread Syntax Generator
         if self.state == CommandState.COMMAND_PROMPT:
             if self._dropdown is not None and len(trimmed) >= 3 and not ("=" in trimmed or ":" in trimmed):
-                self._inference_timer.start(100)
+                self._inference_timer.start(150)
             elif self._dropdown is not None:
                 self._dropdown.hide()
             return
@@ -387,16 +430,34 @@ class TokenizedBar(QFrame):
             elif self.state == CommandState.COMMAND_PROMPT:
                 self._dropdown.show_loader("⚡ Generating verified shell syntax...")
 
-        if self._inference_worker and self._inference_worker.isRunning():
-            self._inference_worker.terminate()
-            self._inference_worker.wait(50)
+        self._cancel_inference_worker()
+        self._inference_request_id += 1
+        req_id = self._inference_request_id
 
-        self._inference_worker = PromptInferenceWorker(text, self.state, self)
-        self._inference_worker.intent_candidates_ready.connect(self._on_intent_candidates_ready)
-        self._inference_worker.command_syntax_ready.connect(self._on_command_syntax_ready)
-        self._inference_worker.start()
+        worker = PromptInferenceWorker(text, self.state, parent=None, request_id=req_id)
+        self._inference_worker = worker
+        _ACTIVE_INFERENCE_WORKERS.add(worker)
+        worker.intent_candidates_ready.connect(self._handle_worker_intent_candidates)
+        worker.command_syntax_ready.connect(self._handle_worker_command_syntax)
+        worker.finished.connect(lambda w=worker: self._cleanup_inference_worker(w))
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
 
-    def _on_intent_candidates_ready(self, query: str, candidates: list):
+    def _handle_worker_intent_candidates(self, query: str, candidates: list):
+        sender = self.sender()
+        req_id = getattr(sender, "request_id", None)
+        self._on_intent_candidates_ready(query, candidates, request_id=req_id)
+
+    def _handle_worker_command_syntax(self, query: str, raw_syntax: str):
+        sender = self.sender()
+        req_id = getattr(sender, "request_id", None)
+        self._on_command_syntax_ready(query, raw_syntax, request_id=req_id)
+
+    def _on_intent_candidates_ready(self, query: str, candidates: list, request_id: Optional[int] = None):
+        if request_id is not None and request_id != self._inference_request_id:
+            return
+        if self.state != CommandState.IDLE:
+            return
         current_text = self.input_field.text().strip()
         if current_text == query and self._dropdown is not None:
             if candidates:
@@ -404,7 +465,11 @@ class TokenizedBar(QFrame):
             else:
                 self._dropdown.hide()
 
-    def _on_command_syntax_ready(self, query: str, raw_syntax: str):
+    def _on_command_syntax_ready(self, query: str, raw_syntax: str, request_id: Optional[int] = None):
+        if request_id is not None and request_id != self._inference_request_id:
+            return
+        if self.state != CommandState.COMMAND_PROMPT:
+            return
         current_text = self.input_field.text().strip()
         if current_text == query and self._dropdown is not None:
             if raw_syntax:
@@ -486,6 +551,9 @@ class TokenizedBar(QFrame):
 
     def transition_to(self, new_state: CommandState, action_meta: dict = None):
         """Manages state transitions, token badge creation, and input field configuration."""
+        self._inference_timer.stop()
+        self._inference_request_id += 1
+        self._cancel_inference_worker()
         self.state = new_state
         if self._dropdown is not None:
             self._dropdown.hide()
@@ -541,7 +609,8 @@ class TokenizedBar(QFrame):
 
     def handle_enter_pressed(self):
         """Advances progressive state collection cycles on Enter."""
-        text = self.input_field.text().strip()
+        raw_text = self.input_field.text()
+        text = raw_text.strip()
 
         if self.state == CommandState.IDLE:
             # Check if user typed a slash command string directly
@@ -567,12 +636,34 @@ class TokenizedBar(QFrame):
             self.transition_to(CommandState.PASSWORD_VAL)
 
         elif self.state == CommandState.PASSWORD_VAL:
-            if not text:
+            if not raw_text:
                 return
-            self._collected_data["value"] = text
-            key = self._collected_data.get("key", "")
-            payload = dict(self._collected_data)
-            self.entry_saved.emit("password", key, text)
+            key = self._collected_data.get("key", "").strip()
+            from shellsense.ui.dialogs import VaultItemEditDialog
+            dialog_parent = self.window() if (self.window() and self.window().isVisible()) else None
+            dlg = VaultItemEditDialog(
+                key_name=key,
+                is_edit=False,
+                parent=dialog_parent,
+                secret_value=raw_text,
+                save_to_db=False,
+            )
+            if dlg.exec() != QDialog.DialogCode.Accepted or not getattr(dlg, "encrypted_value", ""):
+                self._collected_data = {}
+                self.transition_to(CommandState.IDLE)
+                self._notify_parent("🔒 Vault save cancelled — credential was not saved.")
+                return
+
+            final_key = dlg.key_name or key
+            enc_val = dlg.encrypted_value
+            self._collected_data = {}
+            payload = {
+                "type": "password",
+                "key": final_key,
+                "value": enc_val,
+                "encrypted": True,
+            }
+            self.entry_saved.emit("password", final_key, enc_val)
             self.command_collected.emit(payload)
             self.transition_to(CommandState.IDLE)
 
@@ -729,7 +820,18 @@ class TokenizedBar(QFrame):
     def setText(self, text: str):
         self.input_field.setText(text)
 
+    def _notify_parent(self, text: str):
+        parent = self.parent()
+        while parent:
+            if hasattr(parent, 'show_result_message'):
+                parent.show_result_message(text, show_actions=True, auto_hide=False)
+                return
+            parent = parent.parent()
+
     def clear(self):
+        self._inference_timer.stop()
+        self._inference_request_id += 1
+        self._cancel_inference_worker()
         self.input_field.clear()
         self.clear_tokens()
 
@@ -1260,6 +1362,11 @@ class ViewerTabWidget(QFrame):
             "Git Bash (bash.exe)",
             "WSL (wsl.exe)"
         ])
+        saved_shell = self._load_preferred_shell()
+        idx = self.shell_combo.findText(saved_shell)
+        if idx >= 0:
+            self.shell_combo.setCurrentIndex(idx)
+        self.shell_combo.currentTextChanged.connect(self._on_shell_changed)
         self.shell_combo.setStyleSheet("""
             QComboBox {
                 background: rgba(255, 255, 255, 0.05);
@@ -1727,6 +1834,59 @@ class ViewerTabWidget(QFrame):
         elif chosen == act_delete:
             self._confirm_and_delete("file", "File Shortcut", sc_name, self.refresh_shortcuts)
 
+    def _get_preferences_path(self) -> str:
+        from shellsense.core.config import USER_DIR
+        return os.path.join(USER_DIR, "preferences.json")
+
+    def _load_preferred_shell(self) -> str:
+        default_shell = "PowerShell (powershell.exe)"
+        try:
+            from shellsense.core.config_manager import ConfigManager
+            prefs = ConfigManager.read_data(
+                self._get_preferences_path(),
+                "config_preferences",
+                default_data={"preferred_shell": default_shell},
+            )
+            if isinstance(prefs, dict):
+                return prefs.get("preferred_shell", default_shell)
+        except Exception as e:
+            logger.error(f"Error loading preferred shell: {e}")
+        return default_shell
+
+    def _save_preferred_shell(self, shell_label: str):
+        try:
+            from shellsense.core.config_manager import ConfigManager
+            prefs_path = self._get_preferences_path()
+            prefs = ConfigManager.read_data(
+                prefs_path,
+                "config_preferences",
+                default_data={"preferred_shell": shell_label},
+            )
+            if not isinstance(prefs, dict):
+                prefs = {}
+            prefs["preferred_shell"] = shell_label
+            ConfigManager.write_data(prefs_path, "config_preferences", prefs)
+        except Exception as e:
+            logger.error(f"Error saving preferred shell: {e}")
+
+    def _on_shell_changed(self, shell_text: str):
+        self._save_preferred_shell(shell_text)
+
+    def _build_shell_command(self, cmd_str: str) -> list[str]:
+        shell_choice = (
+            self.shell_combo.currentText()
+            if hasattr(self, "shell_combo")
+            else self._load_preferred_shell()
+        )
+        choice_lower = shell_choice.lower()
+        if "cmd.exe" in choice_lower or "command prompt" in choice_lower:
+            return ["cmd.exe", "/c", cmd_str]
+        if "bash.exe" in choice_lower or "git bash" in choice_lower:
+            return ["bash.exe", "-c", cmd_str]
+        if "wsl.exe" in choice_lower or "wsl" in choice_lower:
+            return ["wsl.exe", "sh", "-c", cmd_str]
+        return ["powershell.exe", "-NoProfile", "-Command", cmd_str]
+
     def _on_command_double_clicked(self, item: QTableWidgetItem):
         data = self._get_row_data(self.commands_table, item)
         cmd_str = data.get("command_string")
@@ -1736,9 +1896,10 @@ class ViewerTabWidget(QFrame):
         QApplication.clipboard().setText(cmd_str)
         import subprocess
         try:
-            subprocess.Popen(cmd_str, shell=True)
+            subprocess.Popen(self._build_shell_command(cmd_str), shell=False)
             self._notify_parent(f"⚡ Executed: {cmd_str}")
         except Exception as e:
+            logger.error(f"Command execution error for '{cmd_name}': {e}")
             self._notify_parent(f"❌ Execution error: {e}")
 
     def _on_command_context_menu(self, pos: QPoint):
@@ -1771,15 +1932,26 @@ class ViewerTabWidget(QFrame):
 
     # --- Windows Registry & Portability Methods ---
 
+    def _get_startup_lnk_path(self) -> str:
+        appdata = os.environ.get("APPDATA", "")
+        if appdata:
+            return os.path.join(appdata, r"Microsoft\Windows\Start Menu\Programs\Startup\ShellSense.lnk")
+        return ""
+
     def _is_startup_enabled(self) -> bool:
+        reg_enabled = False
         try:
             import winreg
             key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_READ)
             val, _ = winreg.QueryValueEx(key, "ShellSense")
             winreg.CloseKey(key)
-            return bool(val)
+            reg_enabled = bool(val)
         except Exception:
-            return False
+            reg_enabled = False
+
+        lnk_path = self._get_startup_lnk_path()
+        lnk_enabled = os.path.exists(lnk_path) if lnk_path else False
+        return reg_enabled or lnk_enabled
 
     def _toggle_startup(self, enabled: bool):
         try:
@@ -1792,12 +1964,25 @@ class ViewerTabWidget(QFrame):
                 main_py = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "main.py"))
                 cmd = f'"{exe}" "{main_py}"'
                 winreg.SetValueEx(key, "ShellSense", 0, winreg.REG_SZ, cmd)
+                # Remove duplicate startup folder shortcut if present to guarantee only a single launch
+                lnk_path = self._get_startup_lnk_path()
+                if lnk_path and os.path.exists(lnk_path):
+                    try:
+                        os.remove(lnk_path)
+                    except Exception:
+                        pass
                 self._notify_parent("✅ ShellSense will now launch on Windows startup.")
             else:
                 try:
                     winreg.DeleteValue(key, "ShellSense")
                 except FileNotFoundError:
                     pass
+                lnk_path = self._get_startup_lnk_path()
+                if lnk_path and os.path.exists(lnk_path):
+                    try:
+                        os.remove(lnk_path)
+                    except Exception:
+                        pass
                 self._notify_parent("ℹ️ ShellSense removed from Windows startup.")
             winreg.CloseKey(key)
         except Exception as e:

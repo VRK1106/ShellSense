@@ -1,9 +1,12 @@
 import re
 import urllib.request
 import urllib.parse
+import urllib.error
 import json
 import threading
 import os
+import datetime
+from shellsense.core.logger import logger
 
 # Currency rates cache relative to USD (1.0 USD = X Currency)
 STATIC_CURRENCY_RATES = {
@@ -23,58 +26,152 @@ STATIC_CURRENCY_RATES = {
 
 CURRENCY_RATES = STATIC_CURRENCY_RATES.copy()
 RATES_FILE = os.path.join(os.path.dirname(__file__), "currency_rates.json")
+_rates_loaded = False
+_rates_lock = threading.Lock()
 
 def load_cached_rates():
-    global CURRENCY_RATES
     if os.path.exists(RATES_FILE):
         try:
-            with open(RATES_FILE, 'r') as f:
+            with open(RATES_FILE, 'r', encoding='utf-8') as f:
                 cached = json.load(f)
-                CURRENCY_RATES.update(cached)
-        except Exception:
-            pass
+                if isinstance(cached, dict):
+                    CURRENCY_RATES.update(cached)
+        except Exception as e:
+            try:
+                from shellsense.core.logger import logger
+                logger.warning(f"Error loading cached currency rates: {e}")
+            except Exception:
+                pass
 
 def fetch_live_rates_async():
     def fetch():
-        global CURRENCY_RATES
         import time
-        max_retries = 3
+        # Do not spam network if cache is fresh (< 24 hours old)
+        try:
+            if os.path.exists(RATES_FILE) and (time.time() - os.path.getmtime(RATES_FILE) < 86400):
+                return
+        except Exception:
+            pass
+
+        max_retries = 2
         for attempt in range(max_retries):
             try:
                 url = 'https://open.er-api.com/v6/latest/USD'
                 req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
-                with urllib.request.urlopen(req, timeout=2.0) as response:
+                with urllib.request.urlopen(req, timeout=3.0) as response:
                     data = json.loads(response.read().decode())
                     if data.get('result') == 'success':
                         rates = data.get('rates', {})
-                        updated = {code: rates[code] for code in CURRENCY_RATES if code in rates}
+                        updated = {code: float(rates[code]) for code in CURRENCY_RATES if code in rates and rates[code]}
                         CURRENCY_RATES.update(updated)
-                        with open(RATES_FILE, 'w') as f:
-                            json.dump(updated, f)
+                        try:
+                            with open(RATES_FILE, 'w', encoding='utf-8') as f:
+                                json.dump(updated, f)
+                        except Exception:
+                            pass
                         break 
-            except Exception:
+            except Exception as e:
+                try:
+                    from shellsense.core.logger import logger
+                    logger.debug(f"Live currency rates fetch attempt {attempt + 1} failed: {e}")
+                except Exception:
+                    pass
                 if attempt < max_retries - 1:
-                    time.sleep(2 ** attempt)
+                    time.sleep(1.0)
     
     thread = threading.Thread(target=fetch, daemon=True)
     thread.start()
-# Load cached and fetch live rates asynchronously
-load_cached_rates()
-fetch_live_rates_async()
 
-# Timezones relative to UTC
+def ensure_rates_loaded():
+    global _rates_loaded
+    if not _rates_loaded:
+        with _rates_lock:
+            if not _rates_loaded:
+                load_cached_rates()
+                fetch_live_rates_async()
+                _rates_loaded = True
+
+# Timezones relative to UTC with standard and DST pairs
 TIMEZONE_OFFSETS = {
     "UTC": 0.0, "GMT": 0.0,
     "EST": -5.0, "EDT": -4.0,
     "PST": -8.0, "PDT": -7.0,
     "MST": -7.0, "MDT": -6.0,
     "CST": -6.0, "CDT": -5.0,
+    "AKST": -9.0, "AKDT": -8.0,
+    "HST": -10.0, "HDT": -9.0,
+    "NST": -3.5, "NDT": -2.5,
     "IST": 5.5,
+    "PKT": 5.0,
     "BST": 1.0,
+    "BDT": 6.0,
     "CET": 1.0, "CEST": 2.0,
+    "EET": 2.0, "EEST": 3.0,
+    "WET": 0.0, "WEST": 1.0,
     "JST": 9.0,
-    "AEST": 10.0
+    "KST": 9.0,
+    "BJT": 8.0, "HKT": 8.0, "SGT": 8.0,
+    "AEST": 10.0, "AEDT": 11.0,
+    "ACST": 9.5, "ACDT": 10.5,
+    "AWST": 8.0,
+    "NZST": 12.0, "NZDT": 13.0
 }
+
+def get_tz_offset(tz_name: str):
+    tz = tz_name.upper()
+    if tz in ("ET", "CT", "MT", "PT", "AET", "AT"):
+        try:
+            from zoneinfo import ZoneInfo
+            iana_map = {
+                "ET": "America/New_York",
+                "CT": "America/Chicago",
+                "MT": "America/Denver",
+                "PT": "America/Los_Angeles",
+                "AET": "Australia/Sydney",
+                "AT": "Australia/Sydney",
+            }
+            now = datetime.datetime.now(ZoneInfo(iana_map[tz]))
+            off = now.utcoffset()
+            if off is not None:
+                return off.total_seconds() / 3600.0
+        except Exception:
+            pass
+        now_utc = datetime.datetime.now(datetime.timezone.utc)
+        year = now_utc.year
+        start_day = 14 - (datetime.date(year, 3, 1).weekday() + 1) % 7
+        start_dst = datetime.datetime(year, 3, start_day, 7, 0, tzinfo=datetime.timezone.utc)
+        end_day = 7 - (datetime.date(year, 11, 1).weekday() + 1) % 7
+        end_dst = datetime.datetime(year, 11, end_day, 6, 0, tzinfo=datetime.timezone.utc)
+        is_dst = start_dst <= now_utc < end_dst
+        
+        if tz == "ET": return -4.0 if is_dst else -5.0
+        if tz == "CT": return -5.0 if is_dst else -6.0
+        if tz == "MT": return -6.0 if is_dst else -7.0
+        if tz == "PT": return -7.0 if is_dst else -8.0
+        if tz in ("AET", "AT"):
+            oct_day = 7 - (datetime.date(year, 10, 1).weekday() + 1) % 7
+            apr_day = 7 - (datetime.date(year, 4, 1).weekday() + 1) % 7
+            start_au = datetime.datetime(year, 10, oct_day, 16, 0, tzinfo=datetime.timezone.utc)
+            end_au = datetime.datetime(year, 4, apr_day, 16, 0, tzinfo=datetime.timezone.utc)
+            is_au_dst = (now_utc >= start_au) or (now_utc < end_au)
+            return 11.0 if is_au_dst else 10.0
+
+    return TIMEZONE_OFFSETS.get(tz)
+
+def format_converted_value(converted: float) -> str:
+    if converted == 0:
+        return "0"
+    if converted.is_integer() and abs(converted) < 1e12:
+        return str(int(converted))
+    abs_val = abs(converted)
+    if abs_val < 0.0001 or abs_val >= 1e6:
+        if 1e-6 <= abs_val < 0.0001:
+            fixed = f"{converted:.8f}".rstrip('0').rstrip('.')
+            if fixed and fixed != "-0" and fixed != "0":
+                return fixed
+        return f"{converted:.6g}"
+    res = f"{converted:.4f}".rstrip('0').rstrip('.')
+    return res if res else "0"
 
 # Physical unit configurations
 UNIT_CATEGORIES = {
@@ -294,11 +391,13 @@ def evaluate_conversion(query: str):
     if q in ("number system", "number conversion", "number system conversion", "base conversion", "base", "number base"):
         return True, "Open Conversion: number system"
     if q in ("length", "area", "volume", "weight", "mass", "mass/weight", "speed", "pressure", "power", "temperature", "temp", "currency"):
+        if q == "currency":
+            ensure_rates_loaded()
         return True, f"Open Conversion: {q}"
 
     # 1. Base / Number System conversions (e.g. "hex ff to binary")
     base_match = re.match(
-        r'^(decimal|dec|hex|hexadecimal|bin|binary|oct|octal|base\s*\d+)\s+([0-9a-fA-F]+)\s+(?:to|in)\s+(decimal|dec|hex|hexadecimal|bin|binary|oct|octal|base\s*\d+)',
+        r'^(decimal|dec|hex|hexadecimal|bin|binary|oct|octal|base\s*\d+)\s+([+-]?[0-9a-zA-Z]+)\s+(?:to|in)\s+(decimal|dec|hex|hexadecimal|bin|binary|oct|octal|base\s*\d+)$',
         q
     )
     if base_match:
@@ -318,10 +417,18 @@ def evaluate_conversion(query: str):
         src_base = get_base_int(src_base_str)
         dest_base = get_base_int(dest_base_str)
         
-        if src_base and dest_base:
+        if src_base is not None and dest_base is not None:
+            # Validate source and destination base range 2..36
+            if not (2 <= src_base <= 36):
+                return True, f"Error: Source base must be between 2 and 36 (got {src_base})"
+            if not (2 <= dest_base <= 36):
+                return True, f"Error: Destination base must be between 2 and 36 (got {dest_base})"
+                
             try:
                 # Convert source string to integer
                 val_int = int(val_str, src_base)
+                is_negative = val_int < 0
+                abs_val = abs(val_int)
                 
                 # Format output base
                 if dest_base == 10:
@@ -333,18 +440,21 @@ def evaluate_conversion(query: str):
                 elif dest_base == 8:
                     res = oct(val_int)
                 else:
-                    # Generic base conversion formatting (up to base 36)
+                    # Generic base conversion formatting (base 2 to 36)
                     chars = "0123456789abcdefghijklmnopqrstuvwxyz"
-                    temp = val_int
+                    temp = abs_val
                     digits = []
-                    while temp:
+                    while temp > 0:
                         digits.append(chars[temp % dest_base])
                         temp //= dest_base
-                    res = "".join(reversed(digits)) if digits else "0"
+                    core = "".join(reversed(digits)) if digits else "0"
+                    res = f"-{core}" if is_negative else core
                 
                 return True, f"{res} ({dest_base_str})"
-            except Exception:
+            except ValueError:
                 return True, "Error: Invalid number for source base"
+            except Exception as e:
+                return True, f"Error: Base conversion failed ({e})"
 
     # 2. Currency conversion (e.g. "100 usd to eur")
     curr_match = re.match(r'^(\d+(?:\.\d+)?)\s*([a-zA-Z]{3})\s+(?:to|in)\s+([a-zA-Z]{3})$', q)
@@ -352,26 +462,49 @@ def evaluate_conversion(query: str):
         val_str, src_curr, dest_curr = curr_match.groups()
         src_curr, dest_curr = src_curr.upper(), dest_curr.upper()
         
-        if src_curr in CURRENCY_RATES and dest_curr in CURRENCY_RATES:
-            val = float(val_str)
-            # Conversion relative to USD base
-            usd_val = val / CURRENCY_RATES[src_curr]
-            converted = usd_val * CURRENCY_RATES[dest_curr]
-            rate = CURRENCY_RATES[dest_curr] / CURRENCY_RATES[src_curr]
-            return True, f"{converted:.2f} {dest_curr} (1 {src_curr} = {rate:.4f} {dest_curr})"
+        # Check if either currency is a recognized currency code
+        if src_curr in CURRENCY_RATES or dest_curr in CURRENCY_RATES:
+            ensure_rates_loaded()
+            src_rate = CURRENCY_RATES.get(src_curr)
+            dest_rate = CURRENCY_RATES.get(dest_curr)
+            
+            # Guard against rate 0/None/missing
+            if not src_rate or not dest_rate or src_rate <= 0 or dest_rate <= 0:
+                return True, f"Error: Exchange rate unavailable for {src_curr} to {dest_curr}"
+                
+            try:
+                val = float(val_str)
+                # Conversion relative to USD base
+                usd_val = val / src_rate
+                converted = usd_val * dest_rate
+                rate = dest_rate / src_rate
+                return True, f"{converted:.2f} {dest_curr} (1 {src_curr} = {rate:.4f} {dest_curr})"
+            except (ZeroDivisionError, ValueError):
+                return True, f"Error: Exchange rate unavailable for {src_curr} to {dest_curr}"
 
     # 3. Timezone conversion (e.g. "10:30 am est to ist" or "4 pm pst to gmt" or "14 cet in gmt")
     tz_match = re.match(
-        r'^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s+([a-zA-Z]{3,4})\s+(?:to|in)\s+([a-zA-Z]{3,4})$',
+        r'^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s+([a-zA-Z]{2,4})\s+(?:to|in)\s+([a-zA-Z]{2,4})$',
         q
     )
     if tz_match:
         hr_str, min_str, ampm, src_tz, dest_tz = tz_match.groups()
         src_tz, dest_tz = src_tz.upper(), dest_tz.upper()
         
-        if src_tz in TIMEZONE_OFFSETS and dest_tz in TIMEZONE_OFFSETS:
+        src_offset = get_tz_offset(src_tz)
+        dest_offset = get_tz_offset(dest_tz)
+        
+        if src_offset is not None and dest_offset is not None:
             hr = int(hr_str)
             mn = int(min_str) if min_str is not None else 0
+            
+            # Validate input time values
+            if ampm:
+                if hr < 1 or hr > 12 or mn < 0 or mn > 59:
+                    return True, "Error: Invalid time format"
+            else:
+                if hr < 0 or hr > 23 or mn < 0 or mn > 59:
+                    return True, "Error: Invalid time format"
             
             # Convert to 24hr format
             if ampm:
@@ -381,10 +514,10 @@ def evaluate_conversion(query: str):
             
             # Minutes since UTC midnight for source
             total_mins = hr * 60 + mn
-            # Subtract source offset to get UTC minutes
-            utc_mins = total_mins - int(TIMEZONE_OFFSETS[src_tz] * 60)
+            # Subtract source offset to get UTC minutes (using round for fractional offsets)
+            utc_mins = total_mins - round(src_offset * 60)
             # Add target offset to get local minutes
-            local_mins = utc_mins + int(TIMEZONE_OFFSETS[dest_tz] * 60)
+            local_mins = utc_mins + round(dest_offset * 60)
             
             # Clamp minutes to 24hr cycle
             local_mins = local_mins % (24 * 60)
@@ -448,11 +581,8 @@ def evaluate_conversion(query: str):
                 base_val = val * factors[src_unit]
                 converted = base_val / factors[dest_unit]
                 
-                # Format rounding nicely
-                if converted.is_integer():
-                    res_str = str(int(converted))
-                else:
-                    res_str = f"{converted:.4f}".rstrip('0').rstrip('.')
+                # Format rounding nicely with significant-digit formatting for small/large values
+                res_str = format_converted_value(converted)
                 
                 return True, f"{res_str} {dest_unit}"
 
@@ -480,24 +610,26 @@ def evaluate_conversion(query: str):
                 if dest_unit and dest_unit in factors:
                     base_val = val * factors[src_unit]
                     converted = base_val / factors[dest_unit]
-                    if converted.is_integer():
-                        res_str = str(int(converted))
-                    else:
-                        res_str = f"{converted:.4f}".rstrip('0').rstrip('.')
+                    res_str = format_converted_value(converted)
                     return True, f"{res_str} {dest_unit}"
                 # If no default target, just return value in base unit
                 base_val = val * factors[src_unit]
                 base_unit = config["base"]
-                return True, f"{base_val} {base_unit}"
+                res_str = format_converted_value(base_val)
+                return True, f"{res_str} {base_unit}"
         # If unit not recognized, fall through to false
         return False, None
     return False, None
 
-def evaluate_translation(query: str):
+def evaluate_translation(query: str, execute: bool = False):
     """
     Evaluates offline-first translations by dynamically identifying target and source languages in the query.
+    When execute is False, online fallback returns a preview without touching the network.
     Returns (success, result_string)
     """
+    if not isinstance(query, str) or not query.strip():
+        return False, None
+
     q = query.lower().strip()
     q = re.sub(r'[?=\s]+$', '', q) # Strip trailing question marks/equals
     
@@ -623,19 +755,31 @@ def evaluate_translation(query: str):
     # 6. Secondary fallback: run MyMemory API call
     if source_code == target_code:
         return True, f"{phrase} ({target_code.upper()})"
-        
+
+    if not execute:
+        return True, f"Press Enter to translate '{phrase}' to {target_code.upper()}"
+
     try:
         url_phrase = urllib.parse.quote(phrase)
         url = f"https://api.mymemory.translated.net/get?q={url_phrase}&langpair={source_code}|{target_code}"
         req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
-        with urllib.request.urlopen(req, timeout=0.8) as response:
+        with urllib.request.urlopen(req, timeout=3) as response:
             data = json.loads(response.read().decode())
             translated_text = data.get("responseData", {}).get("translatedText")
             if translated_text:
                 if "IS AN INVALID" in translated_text.upper() or "INVALID LANGUAGE" in translated_text.upper():
                     return True, f"Error: Invalid language pair {source_code.upper()} to {target_code.upper()}"
                 return True, f"{translated_text} ({target_code.upper()})"
-    except Exception:
-        pass
-        
-    return True, f"Error: '{phrase}' not in offline dict / network timeout"
+        logger.warning(f"Translation API returned empty text for '{phrase}' ({source_code}->{target_code})")
+        return True, f"Error: Could not find a translation for '{phrase}'."
+    except urllib.error.URLError as e:
+        logger.warning(f"Translation network error for '{phrase}' ({source_code}->{target_code}): {e}")
+        if isinstance(getattr(e, "reason", None), TimeoutError):
+            return True, f"Error: Translation timed out for '{phrase}'. Please try again."
+        return True, "Error: Translation service is unavailable. Please check your internet connection."
+    except TimeoutError as e:
+        logger.warning(f"Translation request timed out for '{phrase}' ({source_code}->{target_code}): {e}")
+        return True, f"Error: Translation timed out for '{phrase}'. Please try again."
+    except Exception as e:
+        logger.warning(f"Translation failed for '{phrase}' ({source_code}->{target_code}): {e}")
+        return True, f"Error: Could not translate '{phrase}' right now. Please try again later."

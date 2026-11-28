@@ -11,6 +11,9 @@
 
 **ShellSense** is a premium, keyboard-first command palette built for power users. Similar to Spotlight (macOS) or Raycast, it brings natural language commands, unit conversions, timezone translation, quick file snippets, and background timers right to your fingertips via a **sleek, frosted-glass interface**.
 
+> [!NOTE]
+> **Windows-Only:** ShellSense is built exclusively for Windows (Windows 10 / 11). It relies directly on native Windows APIs (Win32, Windows Session notifications, Windows named mutex, and registry keys) and does not support macOS or Linux.
+
 <p align="center">
   <img src="widget_render.png" alt="ShellSense Command Bar Interface" width="600" style="border-radius:12px; border: 1px solid rgba(255,255,255,0.25);">
 </p>
@@ -84,11 +87,22 @@ pip install -r requirements.txt
 
 ### 3. Launch the Application
 Start the background engine:
-* **Option A:** Double-click the `run.bat` file in the project folder.
-* **Option B:** Run it via terminal:
-  ```bash
-  pythonw -m shellsense.ui.interface
-  ```
+* **Option A (Recommended):** Double-click the `run.bat` file in the project folder (it automatically sets `PYTHONPATH=src` and runs from any directory).
+* **Option B:** Run it via terminal (ensure `PYTHONPATH=src` is set):
+  * **Command Prompt:**
+    ```cmd
+    set PYTHONPATH=src
+    pythonw src\main.py
+    ```
+  * **PowerShell:**
+    ```powershell
+    $env:PYTHONPATH="src"
+    pythonw src\main.py
+    ```
+  * **Direct Python:**
+    ```bash
+    python run_local.py
+    ```
 *Once launched, the app runs silently in the background. You'll see a search icon appear in your **System Tray** (bottom-right).* 
 *Right-click the tray icon to easily open the **Web Interface**.*
 

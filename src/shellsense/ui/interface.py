@@ -7,15 +7,19 @@ src_root = os.path.abspath(os.path.join(current_dir, "..", ".."))
 if src_root not in sys.path:
     sys.path.insert(0, src_root)
 
+import math
+import re
 import signal
+import subprocess
+import threading
 import keyboard
 import webbrowser
 from ctypes import windll, wintypes
 from PyQt6.QtWidgets import QApplication, QWidget, QLineEdit, QVBoxLayout, QSystemTrayIcon, QMenu, QLabel, QFrame, QHBoxLayout, QComboBox, QPushButton, QScrollArea, QGraphicsOpacityEffect, QDialog
 from PyQt6.QtGui import QIcon, QAction
-from PyQt6.QtCore import Qt, pyqtSignal, QObject, QTimer, QPropertyAnimation, QEvent
+from PyQt6.QtCore import Qt, pyqtSignal, QObject, QTimer, QThread, QPropertyAnimation, QEvent
 
-from shellsense.services.brain_service import BrainService
+from shellsense.services.brain_service import BrainService, get_brain
 from shellsense.services.math_parser import evaluate_math
 from shellsense.services.executor import CommandExecutor
 from shellsense.ui.widgets import ScrollableLabel, ViewerTabWidget, TokenizedBar, SuggestionsDropdown
@@ -28,13 +32,52 @@ from shellsense.core.constants import (
     TIMEZONE_NAMES
 )
 
-# Windows Constants for Session Notification
+# Windows Constants for Session Notification and Power Resume
 WM_WTSSESSION_CHANGE = 0x02B1
 WTS_SESSION_UNLOCK = 0x08
 NOTIFY_FOR_THIS_SESSION = 0
+WM_POWERBROADCAST = 0x0218
+PBT_APMRESUMESUSPEND = 0x0007
+PBT_APMRESUMEAUTOMATIC = 0x0012
+
+_ACTIVE_PREDICT_WORKERS: set[QThread] = set()
+
 
 class HotkeySignaler(QObject):
     signal = pyqtSignal()
+
+
+class BrainPredictWorker(QThread):
+    """Background worker for BrainService.predict so model loading never blocks the GUI thread."""
+    prediction_ready = pyqtSignal(int, str, str, float)
+
+    def __init__(self, brain, query: str, request_id: int, parent=None):
+        super().__init__(parent)
+        self.brain = brain
+        self.query = query
+        self.request_id = request_id
+        self._cancel_event = threading.Event()
+
+    def cancel(self):
+        """Requests cooperative cancellation without calling QThread.terminate()."""
+        self._cancel_event.set()
+        self.requestInterruption()
+
+    def is_cancelled(self) -> bool:
+        return self._cancel_event.is_set() or self.isInterruptionRequested()
+
+    def run(self):
+        if self.is_cancelled():
+            return
+        try:
+            intent, confidence = self.brain.predict(self.query)
+            if self.is_cancelled():
+                return
+            self.prediction_ready.emit(self.request_id, self.query, str(intent), float(confidence))
+        except Exception as e:
+            if not self.is_cancelled():
+                logger.error(f"Background BrainService prediction error for '{self.query}': {e}")
+                self.prediction_ready.emit(self.request_id, self.query, "MODEL_UNAVAILABLE", 0.0)
 
 class ShellSenseUI(QWidget):
     feedback_submitted_signal = pyqtSignal(bool)
@@ -56,7 +99,7 @@ class ShellSenseUI(QWidget):
     def showEvent(self, event):
         if hasattr(self, 'fade_animation'):
             self.fade_animation.stop()
-            self.fade_animation.setStartValue(0.0)
+            self.fade_animation.setStartValue(0.85)
             self.fade_animation.setEndValue(1.0)
             self.fade_animation.start()
         super().showEvent(event)
@@ -67,9 +110,11 @@ class ShellSenseUI(QWidget):
         logger.info("Initializing ShellSenseUI...")
         try:
             logger.info("Loading BrainService...")
-            self.brain = BrainService()
+            self.brain = get_brain()
             self.last_math_result = None
             self.active_timers = []
+            self._predict_worker = None
+            self._predict_request_id = 0
             
             # Load user info
             import json
@@ -104,12 +149,15 @@ class ShellSenseUI(QWidget):
             self.signaler = HotkeySignaler()
             self.signaler.signal.connect(self.toggle_visibility, Qt.ConnectionType.QueuedConnection)
             self.feedback_submitted_signal.connect(self.on_feedback_submitted)
+            app_instance = QApplication.instance()
+            if app_instance is not None:
+                app_instance.aboutToQuit.connect(self._cancel_predict_worker)
             
-            # Watchdog to make sure hotkey stays active (runs without forcing if already registered)
+            # Fallback watchdog timer (only started if WTS session notifications fail to register)
             self.hotkey_handle = None
             self.hotkey_timer = QTimer(self)
+            self.hotkey_timer.setInterval(600000)
             self.hotkey_timer.timeout.connect(self.refresh_hotkey)
-            self.hotkey_timer.start(30000) 
             
             logger.info("Refreshing initial hotkey...")
             self.refresh_hotkey(force=True)
@@ -118,10 +166,30 @@ class ShellSenseUI(QWidget):
             logger.info("Loading persisted timers...")
             self.load_persisted_timers()
             
+            # Preload suggestion pool so omnibar opens instantaneously with zero I/O
+            self.suggestion_pool = []
+            self.refresh_suggestion_pool()
+            
             logger.info("ShellSenseUI Initialization Complete.")
         except Exception as e:
             logger.critical(f"Error during UI Initialization: {e}", exc_info=True)
             raise
+
+    def refresh_suggestion_pool(self):
+        try:
+            from shellsense.core.config_manager import ConfigManager
+            snippets = ConfigManager.get_snippets() or {}
+            shortcuts = ConfigManager.get_shortcuts() or {}
+            pool = [k for k in snippets.keys()] + [k for k in shortcuts.keys()]
+            pool.extend(["10 USD to EUR", "5 miles to km", "timer 10m", "last download", "clean temp files", "lock screen"])
+            import random
+            random.shuffle(pool)
+            self.suggestion_pool = pool
+            self.suggestion_index = 0
+        except Exception as e:
+            logger.error(f"Error refreshing suggestion pool: {e}")
+            self.suggestion_pool = [TokenizedBar.DEFAULT_PLACEHOLDER]
+            self.suggestion_index = 0
     
     def start_background_timer(self, task, duration_ms, time_desc, save=True):
         if not hasattr(self, 'active_timers'):
@@ -182,7 +250,7 @@ class ShellSenseUI(QWidget):
             return
         try:
             val = float(val_str)
-            if val <= 0:
+            if not math.isfinite(val) or val <= 0:
                 raise ValueError("Must be positive")
         except ValueError:
             self.timer_val_input.setStyleSheet("QLineEdit { border: 1px solid #ff5252; color: #ff5252; background-color: rgba(255, 255, 255, 15); border-radius: 6px; padding: 6px; }")
@@ -256,7 +324,8 @@ class ShellSenseUI(QWidget):
         if target_time <= now:
             target_time += datetime.timedelta(days=1)
             
-        diff_ms = int((target_time - now).total_seconds() * 1000)
+        from shellsense.services.timer_service import clamp_duration_ms
+        diff_ms = clamp_duration_ms((target_time - now).total_seconds() * 1000)
         time_desc = target_time.strftime("%I:%M %p")
         
         self.last_query = f"alarm {time_desc}"
@@ -372,13 +441,13 @@ class ShellSenseUI(QWidget):
             valid = True
             from_unit_clean = from_unit.lower()
             if "bin" in from_unit_clean:
-                valid = all(c in "01" for c in val_str)
+                valid = bool(re.fullmatch(r'-?[01]+', val_str))
             elif "oct" in from_unit_clean:
-                valid = all(c in "01234567" for c in val_str)
+                valid = bool(re.fullmatch(r'-?[0-7]+', val_str))
             elif "hex" in from_unit_clean:
-                valid = all(c in "0123456789abcdefABCDEF" for c in val_str)
+                valid = bool(re.fullmatch(r'-?[0-9a-fA-F]+', val_str))
             elif "dec" in from_unit_clean:
-                valid = all(c in "0123456789" for c in val_str)
+                valid = bool(re.fullmatch(r'-?[0-9]+', val_str))
                 
             if not valid:
                 self.conv_val_input.setStyleSheet("QLineEdit { border: 1px solid #ff5252; color: #ff5252; background-color: rgba(255, 255, 255, 15); border-radius: 6px; padding: 6px; }")
@@ -388,8 +457,14 @@ class ShellSenseUI(QWidget):
             if is_timezone:
                 val = val_str
             else:
+                supports_negative = category_lower in ("temperature", "temp")
+                num_pattern = r'-?(?:\d+(?:\.\d*)?|\.\d+)' if supports_negative else r'(?:\d+(?:\.\d*)?|\.\d+)'
                 try:
+                    if not re.fullmatch(num_pattern, val_str):
+                        raise ValueError("Invalid numeric format")
                     val = float(val_str)
+                    if not math.isfinite(val):
+                        raise ValueError("Non-finite value")
                     if val.is_integer():
                         val = int(val)
                 except ValueError:
@@ -475,8 +550,8 @@ class ShellSenseUI(QWidget):
         self.last_category = "Translation (Interactive)"
         
         from shellsense.services.conversion_parser import evaluate_translation
-        success, result = evaluate_translation(query)
-        
+        success, result = evaluate_translation(query, execute=True)
+
         if success:
             res_str = result
         else:
@@ -508,7 +583,8 @@ class ShellSenseUI(QWidget):
             return
             
         task = self.current_alert_task
-        duration_ms = int(minutes * 60 * 1000)
+        from shellsense.services.timer_service import clamp_duration_ms
+        duration_ms = clamp_duration_ms(minutes * 60 * 1000)
         time_desc = f"{minutes} minute" + ("s" if minutes != 1 else "")
         
         # Start new snoozed background timer
@@ -526,7 +602,7 @@ class ShellSenseUI(QWidget):
             return
         try:
             val = float(val_str)
-            if val <= 0:
+            if not math.isfinite(val) or val <= 0:
                 raise ValueError("Must be positive")
         except ValueError:
             self.snooze_custom_val.setStyleSheet("QLineEdit { border: 1px solid #ff5252; color: #ff5252; background-color: rgba(255, 255, 255, 15); border-radius: 6px; padding: 4px; }")
@@ -602,17 +678,46 @@ class ShellSenseUI(QWidget):
             self.setFixedSize(620, 60)
         self.center_on_screen()
 
+    def _resolve_shell_command(self, cmd: str) -> list[str]:
+        try:
+            viewer = getattr(self, 'viewer_tabs', None)
+            if viewer is not None and hasattr(viewer, '_build_shell_command'):
+                if hasattr(viewer, '_load_preferred_shell') and hasattr(viewer, 'shell_combo'):
+                    saved_shell = viewer._load_preferred_shell()
+                    idx = viewer.shell_combo.findText(saved_shell)
+                    if idx >= 0 and viewer.shell_combo.currentText() != saved_shell:
+                        viewer.shell_combo.blockSignals(True)
+                        viewer.shell_combo.setCurrentIndex(idx)
+                        viewer.shell_combo.blockSignals(False)
+                return viewer._build_shell_command(cmd)
+            from shellsense.ui import widgets as _widgets_mod
+            if hasattr(_widgets_mod, '_build_shell_command'):
+                return _widgets_mod._build_shell_command(cmd)
+            from shellsense.ui.widgets import ViewerTabWidget
+            if hasattr(ViewerTabWidget, '_build_shell_command'):
+                class _ShellHelper:
+                    pass
+                helper = _ShellHelper()
+                helper._get_preferences_path = lambda: ViewerTabWidget._get_preferences_path(helper)
+                helper._load_preferred_shell = lambda: ViewerTabWidget._load_preferred_shell(helper)
+                return ViewerTabWidget._build_shell_command(helper, cmd)
+        except Exception as e:
+            logger.warning(f"Failed to build preferred shell command, using cmd fallback: {e}")
+        return ['cmd', '/c', cmd]
+
     def _on_command_bar_collected(self, payload: dict):
         cmd_type = payload.get("type")
         if cmd_type == "command":
             cmd = payload.get("command") or payload.get("value")
             if cmd:
-                logger.info(f"Executing collected command from TokenizedBar: {cmd}")
-                import subprocess
                 try:
-                    subprocess.Popen(cmd, shell=True)
+                    cmd_args = self._resolve_shell_command(cmd)
+                    logger.info(f"Executing collected command from TokenizedBar ({cmd_args}): {cmd}")
+                    creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                    subprocess.Popen(cmd_args, shell=False, creationflags=creation_flags)
                     self.show_result_message(f"⚡ Executed: <code>{cmd}</code>", show_actions=True, auto_hide=False)
                 except Exception as e:
+                    logger.error(f"Error executing collected command '{cmd}': {e}")
                     self.show_result_message(f"<span style='color: #ff5252;'>Execution Error:</span> {e}", show_actions=True, auto_hide=False)
         elif cmd_type == "password":
             self.show_result_message(f"🔒 Password securely saved in SQLite Vault: <b>{payload.get('key')}</b>", show_actions=False, auto_hide=True)
@@ -628,17 +733,21 @@ class ShellSenseUI(QWidget):
         if cand_type == "locked_snippet":
             key_name = candidate.get("key_name", "")
             enc_val = candidate.get("enc_val", "")
-            dialog = VaultPasswordDialog(key_name, enc_val, self)
-            if dialog.exec() == QDialog.DialogCode.Accepted and dialog.decrypted_text:
-                try:
-                    clipboard = QApplication.clipboard()
-                    if clipboard:
-                        clipboard.setText(dialog.decrypted_text)
-                except Exception:
-                    pass
-                self.show_result_message(f"🔓 Unlocked & copied '{key_name}' to clipboard!", show_actions=True, auto_hide=False)
-            else:
-                self.show_result_message("<span style='color: #ef4444;'>🔒 Access Denied: Incorrect or cancelled password prompt.</span>", show_actions=True, auto_hide=False)
+            try:
+                dialog = VaultPasswordDialog(key_name, enc_val, self)
+                if dialog.exec() == QDialog.DialogCode.Accepted and dialog.decrypted_text:
+                    try:
+                        clipboard = QApplication.clipboard()
+                        if clipboard:
+                            clipboard.setText(dialog.decrypted_text)
+                    except Exception:
+                        pass
+                    self.show_result_message(f"🔓 Unlocked & copied '{key_name}' to clipboard!", show_actions=True, auto_hide=False)
+                else:
+                    self.show_result_message("<span style='color: #ef4444;'>🔒 Access Denied: Incorrect or cancelled password prompt.</span>", show_actions=True, auto_hide=False)
+            except Exception as e:
+                logger.error(f"Error unlocking snippet dialog: {e}", exc_info=True)
+                self.show_result_message(f"<span style='color: #ef4444;'>Error unlocking snippet: {e}</span>", show_actions=True, auto_hide=False)
             return
         elif cand_type == "direct_eval":
             res = candidate.get("result", "")
@@ -808,6 +917,11 @@ class ShellSenseUI(QWidget):
         self.hide_and_clear()
 
     def hide_and_clear(self):
+        if hasattr(self, 'placeholder_timer'):
+            self.placeholder_timer.stop()
+        if hasattr(self, 'typing_timer'):
+            self.typing_timer.stop()
+        self._cancel_predict_worker()
         self.result_label.setVisible(False)
         if hasattr(self, 'result_actions_widget'):
             self.result_actions_widget.setVisible(False)
@@ -839,39 +953,39 @@ class ShellSenseUI(QWidget):
         import time
         
         from shellsense.core.config import TIMERS_PATH
+        from shellsense.services.timer_service import validate_persisted_timers, clamp_duration_ms
         timers_file = TIMERS_PATH
         
         if not os.path.exists(timers_file):
             return
             
         try:
-            with open(timers_file, "r") as f:
+            with open(timers_file, "r", encoding="utf-8") as f:
                 saved = json.load(f)
         except Exception as e:
             logger.error(f"Error loading persisted timers: {e}")
             return
             
+        validated = validate_persisted_timers(saved)
         now = time.time()
         updated_list = []
         
-        for item in saved:
-            task = item.get("task")
-            end_time = item.get("end_time")
-            time_desc = item.get("time_desc", "")
-            
-            if not task or not end_time:
-                continue
+        for item in validated:
+            task = item["task"]
+            end_time = item["end_time"]
+            time_desc = item["time_desc"]
                 
-            remaining_ms = int((end_time - now) * 1000)
-            if remaining_ms <= 0:
+            remaining_raw_ms = (end_time - now) * 1000.0
+            if remaining_raw_ms <= 0:
                 # Use a default arg in lambda to capture the value correctly in the loop
                 QTimer.singleShot(1000, lambda t=task: self.trigger_missed_timer(t))
             else:
+                remaining_ms = clamp_duration_ms(remaining_raw_ms)
                 self.start_background_timer(task, remaining_ms, time_desc, save=False)
                 updated_list.append(item)
                 
         try:
-            with open(timers_file, "w") as f:
+            with open(timers_file, "w", encoding="utf-8") as f:
                 json.dump(updated_list, f, indent=4)
         except Exception as e:
             logger.error(f"Error saving updated persisted timers: {e}")
@@ -925,54 +1039,99 @@ class ShellSenseUI(QWidget):
             
         self.show_snooze_panel(task)
     def register_session_notifications(self):
+        registered = False
         try:
             hwnd = self.winId()
             if not hwnd:
                 logger.error("No valid HWND found for session notifications.")
-                return
-            
-            # Explicitly define ctypes signature to prevent 64-bit truncation crashes
-            wtsapi32 = windll.wtsapi32
-            wtsapi32.WTSRegisterSessionNotification.argtypes = [wintypes.HWND, wintypes.DWORD]
-            wtsapi32.WTSRegisterSessionNotification.restype = wintypes.BOOL
-            
-            success = wtsapi32.WTSRegisterSessionNotification(int(hwnd), NOTIFY_FOR_THIS_SESSION)
-            if success:
-                logger.info("Registered for Windows session notifications.")
             else:
-                logger.warning("WTSRegisterSessionNotification returned False.")
+                # Explicitly define ctypes signature to prevent 64-bit truncation crashes
+                wtsapi32 = windll.wtsapi32
+                wtsapi32.WTSRegisterSessionNotification.argtypes = [wintypes.HWND, wintypes.DWORD]
+                wtsapi32.WTSRegisterSessionNotification.restype = wintypes.BOOL
+                
+                success = wtsapi32.WTSRegisterSessionNotification(int(hwnd), NOTIFY_FOR_THIS_SESSION)
+                if success:
+                    logger.info("Registered for Windows session notifications.")
+                    registered = True
+                else:
+                    logger.warning("WTSRegisterSessionNotification returned False.")
         except Exception as e:
             logger.error(f"Failed to register session notification: {e}")
 
-    # def nativeEvent(self, eventType, message):
-    #     try:
-    #         event_bytes = bytes(eventType)
-    #     except Exception:
-    #         event_bytes = b""
-    #         
-    #     if event_bytes == b"windows_generic_MSG" and message:
-    #         try:
-    #             addr = int(message)
-    #             if addr != 0:
-    #                 msg = wintypes.MSG.from_address(addr)
-    #                 if msg.message == WM_WTSSESSION_CHANGE:
-    #                     if msg.wParam == WTS_SESSION_UNLOCK:
-    #                         logger.info("Windows Unlock detected! Refreshing hotkey.")
-    #                         self.refresh_hotkey(force=True)
-    #         except Exception as e:
-    #             logger.error(f"Error parsing native MSG: {e}")
-    #             
-    #     try:
-    #         is_handled, res = super().nativeEvent(eventType, message)
-    #         return is_handled, res
-    #     except Exception as e:
-    #         logger.error(f"Exception in super().nativeEvent: {e}")
-    #         return False, 0
-    
-    def refresh_hotkey(self, force=False):
+        native_ok = getattr(getattr(self, 'native_hotkey', None), 'registered', False)
+        if not registered and not native_ok and hasattr(self, 'hotkey_timer') and not self.hotkey_timer.isActive():
+            logger.info("Starting 10-minute fallback hotkey watchdog timer.")
+            self.hotkey_timer.start(600000)
+        return registered
+
+    def nativeEvent(self, eventType, message):
         try:
-            # Avoid re-registering if already registered and not forced.
-            # Unconditional recreation of keyboard hooks in a loop causes stability/crash issues in the keyboard library.
+            event_bytes = bytes(eventType)
+        except Exception:
+            event_bytes = b""
+            
+        if event_bytes == b"windows_generic_MSG" and message:
+            try:
+                addr = int(message)
+                if addr > 0:
+                    msg = wintypes.MSG.from_address(addr)
+                    if msg.message == WM_WTSSESSION_CHANGE and msg.wParam == WTS_SESSION_UNLOCK:
+                        logger.info("Windows Unlock detected! Refreshing hotkey.")
+                        self.refresh_hotkey(force=True)
+                    elif msg.message == WM_POWERBROADCAST and msg.wParam in (PBT_APMRESUMESUSPEND, PBT_APMRESUMEAUTOMATIC):
+                        logger.info("Windows Resume detected! Refreshing hotkey.")
+                        self.refresh_hotkey(force=True)
+            except Exception as e:
+                logger.error(f"Error parsing native MSG: {e}")
+                
+        try:
+            is_handled, res = super().nativeEvent(eventType, message)
+            return is_handled, res
+        except Exception as e:
+            logger.error(f"Exception in super().nativeEvent: {e}")
+            return False, 0
+    
+    def _notify_hotkey_conflict(self):
+        """Tell the user once when Ctrl+Shift+Space is owned by another app or an input method."""
+        if getattr(self, "_hotkey_conflict_shown", False):
+            return
+        self._hotkey_conflict_shown = True
+        try:
+            if hasattr(self, "tray_icon") and self.tray_icon.isVisible():
+                self.tray_icon.showMessage(
+                    "ShellSense hotkey",
+                    "Ctrl+Shift+Space is used by another app or input method. "
+                    "Click the tray icon to open ShellSense.",
+                    QSystemTrayIcon.MessageIcon.Warning, 8000)
+        except Exception as e:
+            logger.debug(f"Hotkey conflict notice failed: {e}")
+
+    def refresh_hotkey(self, force=False):
+        # Preferred: native RegisterHotKey (never dropped by Windows, zero idle cost).
+        try:
+            if getattr(self, "native_hotkey", None) is None:
+                from shellsense.core.hotkey import NativeHotkey
+                self.native_hotkey = NativeHotkey(self.signaler.signal.emit)
+            if self.native_hotkey.registered and not force:
+                return
+            if self.native_hotkey.register():
+                # Native works: remove any fallback keyboard hook so keys are not handled twice.
+                if self.hotkey_handle is not None:
+                    try:
+                        keyboard.remove_hotkey(self.hotkey_handle)
+                    except Exception:
+                        pass
+                    self.hotkey_handle = None
+                if hasattr(self, 'hotkey_timer'):
+                    self.hotkey_timer.stop()
+                return
+            self._notify_hotkey_conflict()
+        except Exception as e:
+            logger.error(f"Native hotkey setup failed, using keyboard hook: {e}")
+
+        # Fallback: keyboard-library hook (only when the native hotkey is unavailable).
+        try:
             if self.hotkey_handle is not None and not force:
                 logger.debug("Hotkey already registered, skipping refresh.")
                 return
@@ -981,7 +1140,7 @@ class ShellSenseUI(QWidget):
             if self.hotkey_handle is not None:
                 try:
                     keyboard.remove_hotkey(self.hotkey_handle)
-                except:
+                except Exception:
                     pass
                 self.hotkey_handle = None
             
@@ -1002,8 +1161,8 @@ class ShellSenseUI(QWidget):
         
         self.tray_icon.setIcon(icon) 
         
-        tray_menu = QMenu()
-        tray_menu.setStyleSheet("""
+        self.tray_menu = QMenu(self)
+        self.tray_menu.setStyleSheet("""
             QMenu {
                 background-color: rgb(20, 20, 25);
                 border: 1px solid rgba(255, 255, 255, 30);
@@ -1040,13 +1199,13 @@ class ShellSenseUI(QWidget):
         quit_action = QAction("Quit", self)
         quit_action.triggered.connect(QApplication.quit)
         
-        tray_menu.addAction(show_action)
-        tray_menu.addAction(hub_action)
-        tray_menu.addAction(repair_action)
-        tray_menu.addSeparator()
-        tray_menu.addAction(quit_action)
+        self.tray_menu.addAction(show_action)
+        self.tray_menu.addAction(hub_action)
+        self.tray_menu.addAction(repair_action)
+        self.tray_menu.addSeparator()
+        self.tray_menu.addAction(quit_action)
         
-        self.tray_icon.setContextMenu(tray_menu)
+        self.tray_icon.setContextMenu(self.tray_menu)
         self.tray_icon.show()
         self.tray_icon.setToolTip("ShellSense is active")
         self.tray_icon.activated.connect(self.on_tray_activated)
@@ -1126,9 +1285,13 @@ class ShellSenseUI(QWidget):
         self.search_bar.installEventFilter(self)
         container_layout.addWidget(self.search_bar)
         
-        # Placeholder rotation timer
+        # Placeholder rotation and typing timers (started only when shown)
         self.placeholder_timer = QTimer(self)
         self.placeholder_timer.timeout.connect(self.update_placeholder_suggestion)
+        self.typing_timer = QTimer(self)
+        self.typing_timer.timeout.connect(self.type_next_char)
+        self.current_suggestion = ""
+        self.typing_index = 0
         
         # 4. Divider Line
         self.divider = QFrame(self.container)
@@ -1882,7 +2045,7 @@ class ShellSenseUI(QWidget):
         self.setGraphicsEffect(self.opacity_effect)
         
         self.fade_animation = QPropertyAnimation(self.opacity_effect, b"opacity")
-        self.fade_animation.setDuration(150)
+        self.fade_animation.setDuration(60)
         
         self.setFixedSize(620, 60)
         self.center_on_screen()
@@ -1899,6 +2062,7 @@ class ShellSenseUI(QWidget):
     def on_text_changed(self):
         # Reset math results, clear error states, and collapse UI if the search query is modified
         self.last_math_result = None
+        self._cancel_predict_worker()
         if self.result_label.isVisible() or (hasattr(self, 'result_actions_widget') and self.result_actions_widget.isVisible()) or (hasattr(self, 'viewer_tabs') and self.viewer_tabs.isVisible()):
             self.result_label.setVisible(False)
             if hasattr(self, 'result_actions_widget'):
@@ -1950,19 +2114,106 @@ class ShellSenseUI(QWidget):
                 self.setFixedSize(600, 88)
                 self.center_on_screen()
 
+    def _cancel_predict_worker(self):
+        self._predict_request_id = getattr(self, "_predict_request_id", 0) + 1
+        worker = getattr(self, "_predict_worker", None)
+        if worker is not None:
+            try:
+                if worker.isRunning():
+                    worker.cancel()
+            except RuntimeError:
+                pass
+            self._predict_worker = None
+
+    def _cleanup_predict_worker(self, worker: QThread):
+        _ACTIVE_PREDICT_WORKERS.discard(worker)
+        try:
+            if getattr(self, "_predict_worker", None) is worker:
+                self._predict_worker = None
+        except RuntimeError:
+            pass
+
+    def _on_predict_worker_finished(self):
+        worker = self.sender()
+        if worker is not None:
+            self._cleanup_predict_worker(worker)
+
+    @staticmethod
+    def _infer_category_from_result(user_text: str, result: str) -> str:
+        res_lower = result.lower()
+        user_lower = user_text.lower()
+        if "Available Functions:" in result:
+            return "Help"
+        if (
+            "Active Windows Startup Applications:" in result
+            or result.startswith(("Startup Apps:", "Cleaned ", "Disabled "))
+            or "temp directory" in res_lower
+            or any(k in res_lower for k in ("startup app", "hkcu registry", "hklm registry", "startup folder", "startup source", "disabling "))
+        ):
+            return "System Tuning"
+        if (
+            result.startswith(("Open Timer: ", "Open Alarm: ", "Timer Created: ", "Cancel Timer Name: "))
+            or result == "Cancel Timers"
+            or (result.startswith("Error:") and ("timer" in res_lower or "alarm" in res_lower))
+        ):
+            return "Timer"
+        if (
+            result.startswith("Open Conversion: ")
+            or "exchange rate" in res_lower
+            or "base must be" in res_lower
+            or "base conversion" in res_lower
+            or "invalid time format" in res_lower
+            or "invalid number for source base" in res_lower
+        ):
+            return "Unit/Base Conversion"
+        if (
+            result.startswith("Open Translation: ")
+            or "not in offline dict" in res_lower
+            or "invalid language pair" in res_lower
+        ):
+            return "Translation"
+        if (
+            result.startswith(("Locked Snippet: ", "Copied: "))
+            or "multiple items match" in res_lower
+            or "no password snippet found" in res_lower
+        ):
+            return "Snippets"
+        if (
+            result.startswith(("Copied File: ", "Copied Path: ", "Opened File: ", "Preview only (executable file not launched):"))
+            or "last download" in user_lower
+            or "downloads directory" in res_lower
+            or "downloaded files" in res_lower
+            or "file not found at" in res_lower
+        ):
+            return "File Finder" if "download" in user_lower else "File Shortcut"
+        return "Math & Science"
+
+    @staticmethod
+    def _is_destructive_tuner_preview(preview: str) -> bool:
+        if not preview:
+            return False
+        preview_lower = str(preview).lower()
+        if "active windows startup applications:" in preview_lower or preview_lower.lstrip().startswith("<div"):
+            return False
+        has_temp_clean = "temp" in preview_lower and any(w in preview_lower for w in ("clean", "delete", "remove"))
+        has_disable_startup = "disable" in preview_lower and "startup" in preview_lower
+        return has_temp_clean or has_disable_startup
+
     def process_command(self):
         user_text = self.search_bar.text().strip()
         if not user_text:
             if self.result_label.isVisible():
                 self.hide_and_clear()
             return
+
+        self._cancel_predict_worker()
             
         if user_text.lower() in ("exit", "quit", "close"):
             logger.info("Direct exit command received. Shutting down...")
             try:
                 import keyboard
                 keyboard.unhook_all()
-            except:
+            except Exception:
                 pass
             QApplication.quit()
             return
@@ -1978,36 +2229,26 @@ class ShellSenseUI(QWidget):
             return
         
         self.last_query = user_text
-        
-        # Intercept math calculations, conversions, and translations
-        is_math, result = evaluate_math(user_text)
-        if is_math:
-            # Determine which sub-parser matched to resolve category for feedback
-            from shellsense.services.math_parser import evaluate_help, evaluate_snippets
-            from shellsense.services.download_finder import evaluate_last_download
-            from shellsense.services.system_tuner import evaluate_system_tuner
-            from shellsense.services.file_shortcuts_parser import evaluate_file_shortcuts
-            from shellsense.services.timer_service import evaluate_timer
-            from shellsense.services.conversion_parser import evaluate_conversion, evaluate_translation
 
-            if evaluate_help(user_text)[0]:
-                self.last_category = "Help"
-            elif evaluate_snippets(user_text)[0]:
-                self.last_category = "Snippets"
-            elif evaluate_last_download(user_text)[0]:
-                self.last_category = "File Finder"
-            elif evaluate_system_tuner(user_text)[0]:
-                self.last_category = "System Tuning"
-            elif evaluate_file_shortcuts(user_text)[0]:
-                self.last_category = "File Shortcut"
-            elif evaluate_timer(user_text)[0]:
-                self.last_category = "Timer"
-            elif evaluate_conversion(user_text)[0]:
-                self.last_category = "Unit/Base Conversion"
-            elif evaluate_translation(user_text)[0]:
-                self.last_category = "Translation"
-            else:
-                self.last_category = "Math & Science"
+        # Preview destructive system tuner commands before executing
+        from shellsense.services.system_tuner import evaluate_system_tuner
+        is_tuner_preview, tuner_preview = evaluate_system_tuner(user_text, execute=False)
+        if is_tuner_preview and self._is_destructive_tuner_preview(tuner_preview):
+            self.last_category = "System Tuning"
+            confirm_dialog = DestructiveConfirmDialog("System Tuning", tuner_preview, self)
+            if confirm_dialog.exec() != QDialog.DialogCode.Accepted:
+                self.show_result_message(
+                    f"<span style='color: #94a3b8;'>Action cancelled:</span> {tuner_preview}",
+                    show_actions=False,
+                    auto_hide=True
+                )
+                return
+        
+        # Intercept math calculations, conversions, and translations (single execute=True call)
+        is_math, result = evaluate_math(user_text, execute=True)
+        if is_math:
+            result = str(result or "")
+            self.last_category = self._infer_category_from_result(user_text, result)
 
             if "Available Functions:" in result:
                 self.result_label.setText(result)
@@ -2055,7 +2296,8 @@ class ShellSenseUI(QWidget):
             if result.startswith("Timer Created: "):
                 data = result[15:]
                 task, duration_ms_str, time_desc = data.split("|", 2)
-                duration_ms = int(float(duration_ms_str))
+                from shellsense.services.timer_service import clamp_duration_ms
+                duration_ms = clamp_duration_ms(float(duration_ms_str))
                 self.start_background_timer(task, duration_ms, time_desc)
                 self.show_result_message(f"Timer set for '{task}' in {time_desc}!", show_actions=True, auto_hide=False)
                 return
@@ -2079,7 +2321,6 @@ class ShellSenseUI(QWidget):
                 if not hasattr(self, 'active_timers') or not self.active_timers:
                     msg = "No active timers running."
                 else:
-                    import re
                     norm_target = re.sub(r'[^a-z0-9]', '', target_name)
                     matches = []
                     for t in self.active_timers:
@@ -2106,14 +2347,19 @@ class ShellSenseUI(QWidget):
 
             if result.startswith("Locked Snippet: "):
                 data = result[16:]
-                orig_key, enc_val = data.split("|", 1)
-                dialog = VaultPasswordDialog(orig_key, enc_val, self)
-                if dialog.exec() == QDialog.DialogCode.Accepted and dialog.decrypted_text:
-                    clipboard = QApplication.clipboard()
-                    clipboard.setText(dialog.decrypted_text)
-                    self.show_result_message(f"🔓 Unlocked & copied '{orig_key}' to clipboard!", show_actions=True, auto_hide=False)
-                else:
-                    self.show_result_message("<span style='color: #ef4444;'>🔒 Access Denied: Incorrect or cancelled password prompt.</span>", show_actions=True, auto_hide=False)
+                orig_key, enc_val = data.split("|", 1) if "|" in data else (data, "")
+                try:
+                    dialog = VaultPasswordDialog(orig_key, enc_val, self)
+                    if dialog.exec() == QDialog.DialogCode.Accepted and dialog.decrypted_text:
+                        clipboard = QApplication.clipboard()
+                        if clipboard:
+                            clipboard.setText(dialog.decrypted_text)
+                        self.show_result_message(f"🔓 Unlocked & copied '{orig_key}' to clipboard!", show_actions=True, auto_hide=False)
+                    else:
+                        self.show_result_message("<span style='color: #ef4444;'>🔒 Access Denied: Incorrect or cancelled password prompt.</span>", show_actions=True, auto_hide=False)
+                except Exception as e:
+                    logger.error(f"Error executing VaultPasswordDialog: {e}", exc_info=True)
+                    self.show_result_message(f"<span style='color: #ef4444;'>Error unlocking snippet: {e}</span>", show_actions=True, auto_hide=False)
                 return
 
             if result.startswith("Copied: "):
@@ -2157,19 +2403,40 @@ class ShellSenseUI(QWidget):
             if result.startswith("Error:"):
                 msg = f"<span style='color: #ff5252;'>{result}</span>"
             else:
-                clean_copy = result.split('(')[0].strip() if '(' in result else result.strip()
-                try:
-                    clipboard = QApplication.clipboard()
-                    if clipboard:
-                        clipboard.setText(clean_copy)
-                    self.last_math_result = clean_copy
-                except Exception:
-                    pass
-                msg = f"<b>{result}</b> <span style='color: #4ade80;'>[Copied to clipboard]</span>"
+                if result.lstrip().startswith("<"):
+                    # Rich-text info message (e.g. "Multiple items match"): show it, never copy markup.
+                    msg = result
+                else:
+                    clean_copy = result.split('(')[0].strip() if '(' in result else result.strip()
+                    try:
+                        clipboard = QApplication.clipboard()
+                        if clipboard:
+                            clipboard.setText(clean_copy)
+                        self.last_math_result = clean_copy
+                    except Exception:
+                        pass
+                    msg = f"<b>{result}</b> <span style='color: #4ade80;'>[Copied to clipboard]</span>"
             self.show_result_message(msg, show_actions=True, auto_hide=False)
             return
-        
-        intent, confidence = self.brain.predict(user_text)
+
+        # Run ML intent prediction off the GUI thread so lazy model loading never blocks
+        req_id = self._predict_request_id
+        self.show_result_message("Thinking...", show_actions=False, auto_hide=False)
+
+        worker = BrainPredictWorker(self.brain, user_text, req_id, parent=None)
+        self._predict_worker = worker
+        _ACTIVE_PREDICT_WORKERS.add(worker)
+        worker.prediction_ready.connect(self._on_brain_prediction_ready, Qt.ConnectionType.QueuedConnection)
+        worker.finished.connect(self._on_predict_worker_finished, Qt.ConnectionType.QueuedConnection)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+
+    def _on_brain_prediction_ready(self, request_id: int, user_text: str, intent: str, confidence: float):
+        if request_id != getattr(self, "_predict_request_id", 0):
+            logger.debug(f"Dropping stale brain prediction (request_id={request_id}, current={getattr(self, '_predict_request_id', 0)})")
+            return
+
+        self.last_query = user_text
         self.last_category = f"ML Intent: {intent}"
         logger.info(f"Brain predicted intent '{intent}' with confidence {confidence:.2f} for query '{user_text}'")
         
@@ -2184,10 +2451,11 @@ class ShellSenseUI(QWidget):
 
         if intent == "QUIT_PROGRAM":
             logger.info("Shutting down ShellSense Engine...")
+            self._cancel_predict_worker()
             try:
                 import keyboard
                 keyboard.unhook_all()
-            except:
+            except Exception:
                 pass
             QApplication.quit()
             return
@@ -2218,6 +2486,7 @@ class ShellSenseUI(QWidget):
     def toggle_visibility(self, trigger_source="Hotkey"):
         logger.info(f"{trigger_source} triggered. Toggling visibility.")
         if self.isVisible():
+            self._cancel_predict_worker()
             if hasattr(self, 'timer_widget'):
                 self.timer_widget.setVisible(False)
             if hasattr(self, 'alarm_widget'):
@@ -2231,7 +2500,10 @@ class ShellSenseUI(QWidget):
             if hasattr(self, 'feedback_panel'):
                 self.feedback_panel.setVisible(False)
             self.hide()
-            self.placeholder_timer.stop()
+            if hasattr(self, 'placeholder_timer'):
+                self.placeholder_timer.stop()
+            if hasattr(self, 'typing_timer'):
+                self.typing_timer.stop()
             logger.info("Window hidden.")
         else:
             self.search_bar.blockSignals(True)
@@ -2253,6 +2525,19 @@ class ShellSenseUI(QWidget):
                 self.alert_widget.setVisible(False)
             if hasattr(self, 'feedback_panel'):
                 self.feedback_panel.setVisible(False)
+            # Setup placeholder rotation from cached pool
+            if not hasattr(self, 'suggestion_pool') or not self.suggestion_pool:
+                self.refresh_suggestion_pool()
+                
+            if not hasattr(self, 'typing_timer'):
+                self.typing_timer = QTimer(self)
+                self.typing_timer.timeout.connect(self.type_next_char)
+                self.current_suggestion = ""
+                self.typing_index = 0
+                
+            self.update_placeholder_suggestion()
+            self.placeholder_timer.start(3000)
+
             self.setFixedSize(600, 88)
             self.show()
             self.raise_()
@@ -2263,39 +2548,19 @@ class ShellSenseUI(QWidget):
                 import ctypes
                 hwnd_foreground = ctypes.windll.user32.GetForegroundWindow()
                 hwnd_our = int(self.winId())
-                if hwnd_foreground != hwnd_our:
+                if hwnd_foreground and hwnd_foreground != hwnd_our:
                     thread_foreground = ctypes.windll.user32.GetWindowThreadProcessId(hwnd_foreground, None)
                     thread_our = ctypes.windll.kernel32.GetCurrentThreadId()
-                    ctypes.windll.user32.AttachThreadInput(thread_foreground, thread_our, True)
-                    ctypes.windll.user32.SetForegroundWindow(hwnd_our)
-                    ctypes.windll.user32.SetFocus(hwnd_our)
-                    ctypes.windll.user32.AttachThreadInput(thread_foreground, thread_our, False)
+                    if thread_foreground and thread_foreground != thread_our:
+                        ctypes.windll.user32.AttachThreadInput(thread_foreground, thread_our, True)
+                        ctypes.windll.user32.SetForegroundWindow(hwnd_our)
+                        ctypes.windll.user32.SetFocus(hwnd_our)
+                        ctypes.windll.user32.AttachThreadInput(thread_foreground, thread_our, False)
+                    else:
+                        ctypes.windll.user32.SetForegroundWindow(hwnd_our)
+                        ctypes.windll.user32.SetFocus(hwnd_our)
             except Exception as e:
                 logger.error(f"Error forcing window focus: {e}")
-
-            # Setup placeholder rotation
-            try:
-                from shellsense.core.config_manager import ConfigManager
-                snippets = ConfigManager.get_snippets() or {}
-                shortcuts = ConfigManager.get_shortcuts() or {}
-                self.suggestion_pool = [k for k in snippets.keys()] + [k for k in shortcuts.keys()]
-                self.suggestion_pool.extend(["10 USD to EUR", "5 miles to km", "timer 10m", "last download", "clean temp files", "lock screen"])
-                import random
-                random.shuffle(self.suggestion_pool)
-                self.suggestion_index = 0
-                
-                if not hasattr(self, 'typing_timer'):
-                    self.typing_timer = QTimer(self)
-                    self.typing_timer.timeout.connect(self.type_next_char)
-                    self.current_suggestion = ""
-                    self.typing_index = 0
-                    
-                self.update_placeholder_suggestion()
-                # The placeholder timer triggers the NEXT suggestion cycle.
-                # Let's set it to 3000ms (1.5s typing + 1.5s reading)
-                self.placeholder_timer.start(3000)
-            except Exception as e:
-                logger.error(f"Error setting up placeholder: {e}")
 
             QTimer.singleShot(10, self.search_bar.setFocus)
             logger.info("Window shown and focused.")
@@ -2318,17 +2583,28 @@ class ShellSenseUI(QWidget):
         else:
             self.typing_timer.stop()
 
+    def hideEvent(self, event):
+        if hasattr(self, 'placeholder_timer'):
+            self.placeholder_timer.stop()
+        if hasattr(self, 'typing_timer'):
+            self.typing_timer.stop()
+        super().hideEvent(event)
+
     def eventFilter(self, watched, event):
         if watched == self.search_bar and event.type() == QEvent.Type.KeyPress:
             if event.key() == Qt.Key.Key_Tab:
                 if self.search_bar.text() == "":
                     placeholder = self.search_bar.placeholderText()
-                    if placeholder and placeholder != "Search ShellSense Features...":
+                    if placeholder and placeholder != TokenizedBar.DEFAULT_PLACEHOLDER:
                         self.search_bar.setText(placeholder)
                     return True
 
-        if event.type() == QEvent.Type.KeyPress:
-            if event.key() == Qt.Key.Key_Escape:
+        if event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
+            if (
+                QApplication.activeModalWidget() is None
+                and isinstance(watched, QWidget)
+                and watched.window() is self
+            ):
                 logger.info("Global Escape key intercepted. Hiding search bar window.")
                 self.hide_and_clear()
                 return True
@@ -2344,6 +2620,12 @@ class ShellSenseUI(QWidget):
 
 def main():
     try:
+        # Enforce single-instance lock early to prevent duplicate tray icons/processes
+        from shellsense.core.single_instance import ensure_single_instance
+        if not ensure_single_instance():
+            logger.warning("Another instance of ShellSense is already running. Exiting.")
+            sys.exit(0)
+
         # Let Python handle Ctrl+C
         signal.signal(signal.SIGINT, signal.SIG_DFL)
         

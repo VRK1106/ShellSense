@@ -1,18 +1,17 @@
 import sys
 import os
+import runpy
 
-# For local development: run the exact same main file that PyInstaller uses
+# For local development: launch src/main.py with PYTHONPATH=src from any cwd
 if __name__ == '__main__':
-    src_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'src')
+    repo_root = os.path.dirname(os.path.abspath(__file__))
+    os.chdir(repo_root)
+    src_path = os.path.join(repo_root, 'src')
     if src_path not in sys.path:
         sys.path.insert(0, src_path)
-    
-    from src.main import start_server, run_ui
-    import threading
-    import multiprocessing
-    
-    multiprocessing.freeze_support()
-    if "--web" in sys.argv:
-        server_thread = threading.Thread(target=start_server, daemon=True)
-        server_thread.start()
-    run_ui()
+
+    existing_pythonpath = os.environ.get('PYTHONPATH')
+    os.environ['PYTHONPATH'] = src_path if not existing_pythonpath else f"{src_path}{os.pathsep}{existing_pythonpath}"
+
+    main_path = os.path.join(src_path, 'main.py')
+    runpy.run_path(main_path, run_name='__main__')

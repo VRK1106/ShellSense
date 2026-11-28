@@ -3,8 +3,13 @@ import sys
 
 # Base paths
 if getattr(sys, 'frozen', False):
-    BASE_DIR = sys._MEIPASS
-    USER_DIR = os.path.dirname(sys.executable)
+    BASE_DIR = getattr(sys, '_MEIPASS', os.path.dirname(sys.executable))
+    local_app_data = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
+    USER_DIR = os.path.join(local_app_data, "ShellSense")
+    try:
+        os.makedirs(USER_DIR, exist_ok=True)
+    except OSError:
+        pass
 else:
     BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
     USER_DIR = BASE_DIR
@@ -26,8 +31,9 @@ def load_safe_commands():
     import json
     if os.path.exists(COMMANDS_PATH):
         try:
-            with open(COMMANDS_PATH, "r") as f:
-                return json.load(f)
+            with open(COMMANDS_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                return data if isinstance(data, dict) else {}
         except Exception as e:
             print(f"Error loading commands.json: {e}")
     return {}

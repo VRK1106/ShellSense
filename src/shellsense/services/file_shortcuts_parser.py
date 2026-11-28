@@ -3,8 +3,16 @@ import json
 import re
 import ctypes
 from ctypes import wintypes
-import win32clipboard
-import win32con
+from shellsense.core.logger import logger
+
+EXECUTABLE_EXTENSIONS = frozenset({
+    '.exe', '.bat', '.cmd', '.msi', '.ps1', '.vbs', '.js', '.scr', '.com', '.lnk'
+})
+
+
+def _is_executable_file(filepath: str) -> bool:
+    _, ext = os.path.splitext(filepath.rstrip(". "))
+    return ext.lower() in EXECUTABLE_EXTENSIONS
 
 class DROPFILES(ctypes.Structure):
     _fields_ = [
@@ -15,21 +23,39 @@ class DROPFILES(ctypes.Structure):
     ]
 
 # Define kernel32 prototypes to prevent pointer truncation on 64-bit Windows
-kernel32 = ctypes.windll.kernel32
-
-kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
-kernel32.GlobalAlloc.restype = ctypes.c_void_p
-
-kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
-kernel32.GlobalLock.restype = ctypes.c_void_p
-
-kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
-kernel32.GlobalUnlock.restype = wintypes.BOOL
+kernel32 = getattr(ctypes, 'windll', None)
+if kernel32:
+    try:
+        kernel32 = kernel32.kernel32
+        kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+        kernel32.GlobalAlloc.restype = ctypes.c_void_p
+        kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalLock.restype = ctypes.c_void_p
+        kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalUnlock.restype = wintypes.BOOL
+    except Exception:
+        pass
 
 def copy_file_to_clipboard(filepath: str):
-    abs_path = os.path.abspath(filepath)
+    if not filepath or not str(filepath).strip():
+        raise ValueError("Invalid file path: path cannot be empty.")
+    
+    resolved_path = os.path.abspath(os.path.expandvars(os.path.expanduser(str(filepath).strip())))
+    if not os.path.exists(resolved_path):
+        raise FileNotFoundError(f"File not found: {resolved_path}")
+
+    # Lazy guarded imports for pywin32
+    try:
+        import win32clipboard
+        import win32con
+    except ImportError as e:
+        raise RuntimeError("pywin32 is not installed. File clipboard operations are unavailable.") from e
+
+    if not kernel32:
+        raise RuntimeError("Windows kernel32 is unavailable on this platform.")
+
     # Unicode file list double-null terminated
-    files_str = abs_path + "\0\0"
+    files_str = resolved_path + "\0\0"
     files_data = files_str.encode("utf-16-le")
     
     offset = ctypes.sizeof(DROPFILES)
@@ -71,17 +97,26 @@ def load_file_shortcuts():
         try:
             with open(shortcuts_path, 'w', encoding='utf-8') as f:
                 json.dump(default_shortcuts, f, indent=4)
-        except Exception:
+        except Exception as e:
+            logger.warning(f"Failed to write default file shortcuts to {shortcuts_path}: {e}")
             return default_shortcuts
         return default_shortcuts
         
     try:
         with open(shortcuts_path, 'r', encoding='utf-8') as f:
-            return json.load(f)
-    except Exception:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            logger.error(f"Invalid file shortcuts format in {shortcuts_path}: expected dict, got {type(data).__name__}")
+            return {}
+        return data
+    except Exception as e:
+        logger.error(f"Error loading file shortcuts from {shortcuts_path}: {e}")
         return {}
 
-def evaluate_file_shortcuts(query: str):
+def evaluate_file_shortcuts(query: str, execute: bool = False):
+    if not isinstance(query, str) or not query.strip():
+        return False, None
+
     q = query.lower().strip()
     
     # Supported commands:
@@ -114,13 +149,15 @@ def evaluate_file_shortcuts(query: str):
         return False, None
         
     shortcuts = load_file_shortcuts()
-    if not shortcuts:
+    if not shortcuts or not isinstance(shortcuts, dict):
         return False, None
         
     norm_shortcuts = {}
     for k, v in shortcuts.items():
-        norm_k = re.sub(r'[^a-z0-9]', '', k.lower())
-        norm_shortcuts[norm_k] = (k, v)
+        if isinstance(k, str) and isinstance(v, str):
+            norm_k = re.sub(r'[^a-z0-9]', '', k.lower())
+            if norm_k:
+                norm_shortcuts[norm_k] = (k, v)
         
     # If no action prefix used, only match if it is an exact shortcut alias
     if q == clean_q and norm_q not in norm_shortcuts:
@@ -160,15 +197,51 @@ def evaluate_file_shortcuts(query: str):
     if not matched_norm_key:
         return False, None
         
-    orig_key, filepath = norm_shortcuts[matched_norm_key]
+    orig_key, raw_filepath = norm_shortcuts[matched_norm_key]
     
+    # Validate path format
+    if not raw_filepath or not str(raw_filepath).strip():
+        return True, f"Error: Path for shortcut '{orig_key}' is empty."
+
+    if not execute:
+        if action == "copy_file":
+            return True, f"Press Enter to copy file {orig_key}"
+        elif action == "copy_path":
+            return True, f"Press Enter to copy path {orig_key}"
+        return True, f"Press Enter to open {orig_key}"
+    
+    # Expand user/environment variables and resolve path
+    try:
+        resolved_path = os.path.abspath(os.path.expandvars(os.path.expanduser(str(raw_filepath).strip())))
+    except Exception:
+        return True, f"Error: Invalid file path '{raw_filepath}' for shortcut '{orig_key}'."
+
+    # Shortcuts are registered by the user on purpose (apps, scripts), so launching is allowed.
+    # Resolve Windows shortcut (.lnk) if pywin32/win32com is available
+    if resolved_path.lower().endswith(".lnk") and os.path.exists(resolved_path):
+        try:
+            import win32com.client
+            shell = win32com.client.Dispatch("WScript.Shell")
+            shortcut = shell.CreateShortCut(resolved_path)
+            target = shortcut.TargetPath
+            if target and os.path.exists(target):
+                resolved_path = os.path.abspath(target)
+        except Exception as e:
+            logger.debug(f"Failed resolving shortcut '{resolved_path}': {e}")
+
     # Validate file existence
-    if not os.path.exists(filepath):
-        return True, f"Error: File not found at {filepath}"
-        
+    if not os.path.exists(resolved_path):
+        return True, f"Error: File not found at {resolved_path}"
+
+    # Check if pywin32 is needed for copy_file and available
     if action == "copy_file":
-        return True, f"Copied File: {filepath}|{orig_key}"
+        try:
+            import win32clipboard
+            import win32con
+        except ImportError:
+            return True, "Error: pywin32 is not installed. File clipboard operations are unavailable."
+        return True, f"Copied File: {resolved_path}|{orig_key}"
     elif action == "copy_path":
-        return True, f"Copied Path: {filepath}|{orig_key}"
+        return True, f"Copied Path: {resolved_path}|{orig_key}"
     else:
-        return True, f"Opened File: {filepath}|{orig_key}"
+        return True, f"Opened File: {resolved_path}|{orig_key}"

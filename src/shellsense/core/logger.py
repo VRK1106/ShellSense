@@ -1,17 +1,36 @@
 import logging
+from logging.handlers import RotatingFileHandler
 import os
+import sys
 
-# Set up logging to a file in the project root
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-log_file = os.path.join(BASE_DIR, "shellsense.log")
+from .config import BASE_DIR, USER_DIR
+
+log_file = os.path.join(USER_DIR, "shellsense.log")
+
+handlers = []
+try:
+    os.makedirs(USER_DIR, exist_ok=True)
+    handlers.append(
+        RotatingFileHandler(
+            log_file,
+            maxBytes=1024 * 1024,
+            backupCount=2,
+            encoding='utf-8',
+        )
+    )
+except Exception:
+    pass
+
+if sys.stderr is not None:
+    handlers.append(logging.StreamHandler(sys.stderr))
+
+if not handlers:
+    handlers.append(logging.NullHandler())
 
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s [%(levelname)s] %(name)s: %(message)s',
-    handlers=[
-        logging.FileHandler(log_file),
-        logging.StreamHandler()
-    ]
+    handlers=handlers
 )
 
 logger = logging.getLogger("shellsense")

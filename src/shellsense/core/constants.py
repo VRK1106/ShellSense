@@ -59,7 +59,7 @@ TIMEZONE_NAMES = {
     "IST": "IST - Indian Standard Time",
     "BST": "BST - British Summer Time",
     "CET": "CET - Central European Time",
-    "CEST": "CET - Central European Summer Time",
+    "CEST": "CEST - Central European Summer Time",
     "JST": "JST - Japan Standard Time",
     "AEST": "AEST - Australian Eastern Standard Time"
 }

@@ -1,9 +1,14 @@
+import threading
+from typing import Optional
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QFrame, QLabel, QLineEdit, QHBoxLayout, 
     QPushButton, QApplication, QFileDialog, QComboBox
 )
-from PyQt6.QtCore import Qt, QThread, pyqtSignal, QTimer
+from PyQt6.QtCore import Qt, QThread, pyqtSignal, QTimer, QEvent
 from shellsense.services.vault_service import VaultService
+from shellsense.core.logger import logger
+
+_ACTIVE_AI_THREADS: set[QThread] = set()
 
 def center_widget_on_screen(widget):
     """Centers any top-level dialog on the primary desktop screen geometry."""
@@ -21,19 +26,17 @@ class VaultPasswordDialog(QDialog):
         self.enc_val = enc_val
         self.decrypted_text = None
         
-        self.setWindowTitle("ShellSense Vault - Password Required")
+        self.setWindowTitle("ShellSense Vault - Password / PIN Required")
         self.setFixedSize(380, 180)
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog | Qt.WindowType.WindowStaysOnTopHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.initUI()
         self.center_on_screen()
 
     def center_on_screen(self):
         center_widget_on_screen(self)
 
-    def showEvent(self, event):
-        super().showEvent(event)
-        self.center_on_screen()
-
+    def initUI(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 10, 10, 10)
         
@@ -49,12 +52,12 @@ class VaultPasswordDialog(QDialog):
         frame_layout.setContentsMargins(16, 16, 16, 16)
         frame_layout.setSpacing(10)
 
-        title_lbl = QLabel(f"🔒 <b>Protected Snippet:</b> {key_name}", frame)
+        title_lbl = QLabel(f"🔒 <b>Protected Snippet:</b> {self.key_name}", frame)
         title_lbl.setStyleSheet("color: #60a5fa; font-size: 14px; border: none;")
         frame_layout.addWidget(title_lbl)
 
         self.pass_input = QLineEdit(frame)
-        self.pass_input.setPlaceholderText("Enter Master Password...")
+        self.pass_input.setPlaceholderText("Enter Master Password or PIN...")
         self.pass_input.setEchoMode(QLineEdit.EchoMode.Password)
         self.pass_input.setStyleSheet("""
             QLineEdit {
@@ -118,12 +121,17 @@ class VaultPasswordDialog(QDialog):
         frame_layout.addLayout(btn_box)
 
         layout.addWidget(frame)
-        self.pass_input.setFocus()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.center_on_screen()
+        if hasattr(self, 'pass_input'):
+            self.pass_input.setFocus()
 
     def attempt_unlock(self):
-        password = self.pass_input.text().strip()
+        password = self.pass_input.text()
         if not password:
-            self.error_lbl.setText("Password cannot be empty.")
+            self.error_lbl.setText("Password or PIN cannot be empty.")
             self.error_lbl.show()
             return
             
@@ -132,7 +140,7 @@ class VaultPasswordDialog(QDialog):
             self.decrypted_text = decrypted
             self.accept()
         else:
-            self.error_lbl.setText("Incorrect master password.")
+            self.error_lbl.setText("Incorrect master password or PIN.")
             self.error_lbl.show()
             self.pass_input.selectAll()
 
@@ -185,8 +193,8 @@ class DestructiveConfirmDialog(QDialog):
         btn_box = QHBoxLayout()
         btn_box.setSpacing(10)
 
-        cancel_btn = QPushButton("Cancel (Esc)", frame)
-        cancel_btn.setStyleSheet("""
+        self.cancel_btn = QPushButton("Cancel (Esc)", frame)
+        self.cancel_btn.setStyleSheet("""
             QPushButton {
                 background: #334155;
                 color: #e2e8f0;
@@ -198,11 +206,17 @@ class DestructiveConfirmDialog(QDialog):
             QPushButton:hover {
                 background: #475569;
             }
+            QPushButton:focus {
+                border: 2px solid #93c5fd;
+                outline: none;
+            }
         """)
-        cancel_btn.clicked.connect(self.reject)
+        self.cancel_btn.setDefault(True)
+        self.cancel_btn.setAutoDefault(True)
+        self.cancel_btn.clicked.connect(self.reject)
 
-        confirm_btn = QPushButton("Yes, Execute", frame)
-        confirm_btn.setStyleSheet("""
+        self.confirm_btn = QPushButton("Yes, Execute", frame)
+        self.confirm_btn.setStyleSheet("""
             QPushButton {
                 background: #dc2626;
                 color: #ffffff;
@@ -215,15 +229,37 @@ class DestructiveConfirmDialog(QDialog):
                 background: #b91c1c;
             }
         """)
-        confirm_btn.clicked.connect(self.accept)
+        self.confirm_btn.setDefault(False)
+        self.confirm_btn.setAutoDefault(False)
+        self.confirm_btn.installEventFilter(self)
+        self.confirm_btn.clicked.connect(self.accept)
         btn_box.addStretch()
-        btn_box.addWidget(cancel_btn)
-        btn_box.addWidget(confirm_btn)
+        btn_box.addWidget(self.cancel_btn)
+        btn_box.addWidget(self.confirm_btn)
         frame_layout.addLayout(btn_box)
 
         layout.addWidget(frame)
         self.center_on_screen()
-        confirm_btn.setFocus()
+        self.cancel_btn.setFocus()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.center_on_screen()
+        if hasattr(self, "cancel_btn"):
+            self.cancel_btn.setFocus()
+
+    def eventFilter(self, watched, event):
+        if watched is getattr(self, "confirm_btn", None) and event.type() == QEvent.Type.KeyPress:
+            if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                self.reject()
+                return True
+        return super().eventFilter(watched, event)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.reject()
+            return
+        super().keyPressEvent(event)
 
 class RegistrationDialog(QDialog):
     def __init__(self, parent=None):
@@ -352,18 +388,18 @@ class RegistrationDialog(QDialog):
 class ConfirmDeleteDialog(QDialog):
     def __init__(self, category_label: str, item_name: str, parent=None):
         super().__init__(parent)
+        self.category_label = category_label
+        self.item_name = item_name
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog | Qt.WindowType.WindowStaysOnTopHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setFixedSize(380, 160)
+        self.initUI()
         self.center_on_screen()
 
     def center_on_screen(self):
         center_widget_on_screen(self)
 
-    def showEvent(self, event):
-        super().showEvent(event)
-        self.center_on_screen()
-
+    def initUI(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         
@@ -379,11 +415,11 @@ class ConfirmDeleteDialog(QDialog):
         c_layout.setContentsMargins(18, 16, 18, 16)
         c_layout.setSpacing(12)
         
-        title = QLabel(f"🗑️ Delete {category_label}?", container)
+        title = QLabel(f"🗑️ Delete {self.category_label}?", container)
         title.setStyleSheet("color: #ef4444; font-size: 14px; font-weight: bold; border: none;")
         c_layout.addWidget(title)
         
-        msg = QLabel(f"Are you sure you want to delete <b>{item_name}</b>? This action cannot be undone.", container)
+        msg = QLabel(f"Are you sure you want to delete <b>{self.item_name}</b>? This action cannot be undone.", container)
         msg.setWordWrap(True)
         msg.setStyleSheet("color: #cbd5e1; font-size: 12px; border: none;")
         c_layout.addWidget(msg)
@@ -426,26 +462,31 @@ class ConfirmDeleteDialog(QDialog):
         
         layout.addWidget(container)
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.center_on_screen()
+
 
 class VaultItemEditDialog(QDialog):
-    def __init__(self, key_name: str = "", is_edit: bool = False, parent=None):
+    def __init__(self, key_name: str = "", is_edit: bool = False, parent=None, secret_value: str = "", save_to_db: bool = True):
         super().__init__(parent)
         self.is_edit = is_edit
         self.orig_key_name = key_name
         self.key_name = key_name
+        self.secret_value = secret_value
+        self.save_to_db = save_to_db
+        self.encrypted_value = ""
         
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog | Qt.WindowType.WindowStaysOnTopHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setFixedSize(420, 310)
+        self.setFixedSize(420, 400)
+        self.initUI()
         self.center_on_screen()
 
     def center_on_screen(self):
         center_widget_on_screen(self)
 
-    def showEvent(self, event):
-        super().showEvent(event)
-        self.center_on_screen()
-
+    def initUI(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         
@@ -478,7 +519,7 @@ class VaultItemEditDialog(QDialog):
         c_layout.setContentsMargins(20, 18, 20, 18)
         c_layout.setSpacing(10)
         
-        title_text = "🔒 Edit Credential" if is_edit else "🔒 Add New Vault Credential"
+        title_text = "🔒 Edit Credential" if self.is_edit else "🔒 Add New Vault Credential"
         title = QLabel(title_text, container)
         title.setStyleSheet("color: #60a5fa; font-size: 15px; font-weight: bold; border: none;")
         c_layout.addWidget(title)
@@ -486,20 +527,30 @@ class VaultItemEditDialog(QDialog):
         c_layout.addWidget(QLabel("CREDENTIAL / KEY NAME", container))
         self.key_input = QLineEdit(container)
         self.key_input.setPlaceholderText("e.g. github_token, wifi_password")
-        self.key_input.setText(key_name)
+        self.key_input.setText(self.key_name)
         c_layout.addWidget(self.key_input)
         
         c_layout.addWidget(QLabel("SECRET VALUE TO PROTECT", container))
         self.val_input = QLineEdit(container)
         self.val_input.setPlaceholderText("Enter the password or secret...")
         self.val_input.setEchoMode(QLineEdit.EchoMode.Password)
+        if self.secret_value:
+            self.val_input.setText(self.secret_value)
         c_layout.addWidget(self.val_input)
         
-        c_layout.addWidget(QLabel("MASTER PASSWORD (USED TO ENCRYPT)", container))
+        c_layout.addWidget(QLabel("MASTER PASSWORD / PIN (USED TO ENCRYPT)", container))
         self.pwd_input = QLineEdit(container)
-        self.pwd_input.setPlaceholderText("Enter your master password...")
+        self.pwd_input.setPlaceholderText("Enter your master password or PIN...")
         self.pwd_input.setEchoMode(QLineEdit.EchoMode.Password)
         c_layout.addWidget(self.pwd_input)
+
+        c_layout.addWidget(QLabel("CONFIRM MASTER PASSWORD / PIN", container))
+        self.confirm_pwd_input = QLineEdit(container)
+        self.confirm_pwd_input.setPlaceholderText("Re-enter your master password or PIN...")
+        self.confirm_pwd_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.pwd_input.returnPressed.connect(self.confirm_pwd_input.setFocus)
+        self.confirm_pwd_input.returnPressed.connect(self.save)
+        c_layout.addWidget(self.confirm_pwd_input)
         
         self.error_lbl = QLabel("", container)
         self.error_lbl.setStyleSheet("color: #ef4444; font-size: 11px; border: none;")
@@ -510,6 +561,7 @@ class VaultItemEditDialog(QDialog):
         btn_box.setSpacing(8)
         
         cancel_btn = QPushButton("Cancel", container)
+        cancel_btn.setAutoDefault(False)
         cancel_btn.setStyleSheet("""
             QPushButton {
                 background: #334155;
@@ -524,6 +576,7 @@ class VaultItemEditDialog(QDialog):
         cancel_btn.clicked.connect(self.reject)
         
         save_btn = QPushButton("Save Credential", container)
+        save_btn.setAutoDefault(False)
         save_btn.setStyleSheet("""
             QPushButton {
                 background: #2563eb;
@@ -544,10 +597,22 @@ class VaultItemEditDialog(QDialog):
         
         layout.addWidget(container)
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.center_on_screen()
+        if hasattr(self, 'key_input'):
+            if not self.key_input.text():
+                self.key_input.setFocus()
+            elif hasattr(self, 'val_input') and not self.val_input.text():
+                self.val_input.setFocus()
+            elif hasattr(self, 'pwd_input'):
+                self.pwd_input.setFocus()
+
     def save(self):
         k = self.key_input.text().strip()
-        v = self.val_input.text().strip()
-        pwd = self.pwd_input.text().strip()
+        v = self.val_input.text()
+        pwd = self.pwd_input.text()
+        confirm_pwd = self.confirm_pwd_input.text()
         if not k:
             self.error_lbl.setText("Credential name cannot be empty.")
             self.error_lbl.show()
@@ -560,13 +625,29 @@ class VaultItemEditDialog(QDialog):
             self.error_lbl.setText("Master password is required for encryption.")
             self.error_lbl.show()
             return
+        if pwd != confirm_pwd:
+            self.error_lbl.setText("Master passwords do not match.")
+            self.error_lbl.show()
+            self.confirm_pwd_input.selectAll()
+            self.confirm_pwd_input.setFocus()
+            return
             
         enc_val = VaultService.encrypt_value(v, pwd)
-        from shellsense.core.db import DatabaseManager
-        db = DatabaseManager.get_instance()
-        if self.is_edit and self.orig_key_name and self.orig_key_name != k:
-            db.delete_entry("vault", self.orig_key_name)
-        db.save_entry("vault", k, enc_val)
+        if not enc_val or not VaultService.is_encrypted(enc_val):
+            self.error_lbl.setText("Failed to encrypt secret value.")
+            self.error_lbl.show()
+            return
+        self.key_name = k
+        self.encrypted_value = enc_val
+        if self.save_to_db:
+            from shellsense.core.db import DatabaseManager
+            db = DatabaseManager.get_instance()
+            if not db.save_entry("vault", k, enc_val):
+                self.error_lbl.setText("Failed to save credential to vault.")
+                self.error_lbl.show()
+                return
+            if self.is_edit and self.orig_key_name and self.orig_key_name != k:
+                db.delete_entry("vault", self.orig_key_name)
         self.accept()
 
 
@@ -575,19 +656,19 @@ class ShortcutItemEditDialog(QDialog):
         super().__init__(parent)
         self.is_edit = is_edit
         self.orig_name = shortcut_name
+        self.shortcut_name = shortcut_name
+        self.file_path = file_path
         
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog | Qt.WindowType.WindowStaysOnTopHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setFixedSize(460, 250)
+        self.initUI()
         self.center_on_screen()
 
     def center_on_screen(self):
         center_widget_on_screen(self)
 
-    def showEvent(self, event):
-        super().showEvent(event)
-        self.center_on_screen()
-
+    def initUI(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         
@@ -620,7 +701,7 @@ class ShortcutItemEditDialog(QDialog):
         c_layout.setContentsMargins(20, 18, 20, 18)
         c_layout.setSpacing(10)
         
-        title_text = "📁 Edit File Shortcut" if is_edit else "📁 Add New File Shortcut"
+        title_text = "📁 Edit File Shortcut" if self.is_edit else "📁 Add New File Shortcut"
         title = QLabel(title_text, container)
         title.setStyleSheet("color: #60a5fa; font-size: 15px; font-weight: bold; border: none;")
         c_layout.addWidget(title)
@@ -628,7 +709,7 @@ class ShortcutItemEditDialog(QDialog):
         c_layout.addWidget(QLabel("SHORTCUT ALIAS", container))
         self.name_input = QLineEdit(container)
         self.name_input.setPlaceholderText("e.g. resume, budget, project_dir")
-        self.name_input.setText(shortcut_name)
+        self.name_input.setText(self.shortcut_name)
         c_layout.addWidget(self.name_input)
         
         c_layout.addWidget(QLabel("TARGET FILE OR FOLDER PATH", container))
@@ -636,7 +717,7 @@ class ShortcutItemEditDialog(QDialog):
         path_box.setSpacing(8)
         self.path_input = QLineEdit(container)
         self.path_input.setPlaceholderText("C:\\path\\to\\file.pdf")
-        self.path_input.setText(file_path)
+        self.path_input.setText(self.file_path)
         path_box.addWidget(self.path_input)
         
         browse_file_btn = QPushButton("📄 File...", container)
@@ -747,19 +828,37 @@ class ShortcutItemEditDialog(QDialog):
 class CommandAIGeneratorThread(QThread):
     command_generated = pyqtSignal(str, str, str) # (query, syntax, source)
 
-    def __init__(self, query: str, parent=None):
+    def __init__(self, query: str, parent=None, request_id: int = 0):
         super().__init__(parent)
         self.query = query
+        self.request_id = request_id
+        self._cancel_event = threading.Event()
+
+    def cancel(self):
+        """Requests cooperative cancellation without terminating the thread."""
+        self._cancel_event.set()
+        self.requestInterruption()
+
+    def is_cancelled(self) -> bool:
+        return self._cancel_event.is_set() or self.isInterruptionRequested()
 
     def run(self):
+        if self.is_cancelled():
+            return
         try:
             from shellsense.services.local_model_service import LocalModelService
             model_svc = LocalModelService.get_instance()
+            if self.is_cancelled():
+                return
             syntax = model_svc.generate_shell_syntax(self.query)
+            if self.is_cancelled():
+                return
             source = "AI Model" if not syntax.startswith("#") and ("Get-" in syntax or "Stop-" in syntax or "wsl" in syntax or "ipconfig" in syntax) else "Verified Template"
             self.command_generated.emit(self.query, syntax, source)
         except Exception as e:
-            self.command_generated.emit(self.query, "", f"Error: {e}")
+            if not self.is_cancelled():
+                logger.error(f"Command AI generator error: {e}")
+                self.command_generated.emit(self.query, "", f"Error: {e}")
 
 
 class CommandItemEditDialog(QDialog):
@@ -769,6 +868,7 @@ class CommandItemEditDialog(QDialog):
         self.orig_name = command_name
         self._last_generated_cmd = ""
         self._generator_thread = None
+        self._request_id = 0
         
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog | Qt.WindowType.WindowStaysOnTopHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -970,12 +1070,27 @@ class CommandItemEditDialog(QDialog):
             self._trigger_ai_generation()
 
     def _on_name_text_changed(self, text: str):
+        self._debounce_timer.stop()
+        self._request_id += 1
+        self._cancel_active_thread()
+        if len(text.strip()) < 2:
+            return
         # Only auto-trigger if not in edit mode or command input is blank / matched previous auto-gen
         cur_cmd = self.cmd_input.text().strip()
         if not cur_cmd or cur_cmd == self._last_generated_cmd:
             self._debounce_timer.start(450)
 
+    def _cancel_active_thread(self):
+        if self._generator_thread is not None and self._generator_thread.isRunning():
+            self._generator_thread.cancel()
+
+    def _cleanup_thread(self, thread: CommandAIGeneratorThread):
+        _ACTIVE_AI_THREADS.discard(thread)
+        if self._generator_thread is thread:
+            self._generator_thread = None
+
     def _trigger_ai_generation(self):
+        self._debounce_timer.stop()
         self._run_background_inference()
 
     def _run_background_inference(self):
@@ -988,19 +1103,31 @@ class CommandItemEditDialog(QDialog):
         self.preview_code_lbl.setText("⚡ Analyzing natural language intent...")
         self.preview_card.show()
         
-        if self._generator_thread and self._generator_thread.isRunning():
-            self._generator_thread.terminate()
-            self._generator_thread.wait(50)
-            
-        self._generator_thread = CommandAIGeneratorThread(query, self)
-        self._generator_thread.command_generated.connect(self._on_command_generated)
-        self._generator_thread.start()
+        self._cancel_active_thread()
+        self._request_id += 1
+        req_id = self._request_id
 
-    def _on_command_generated(self, query: str, syntax: str, source: str):
+        thread = CommandAIGeneratorThread(query, parent=None, request_id=req_id)
+        self._generator_thread = thread
+        _ACTIVE_AI_THREADS.add(thread)
+        thread.command_generated.connect(self._handle_command_generated)
+        thread.finished.connect(lambda t=thread: self._cleanup_thread(t))
+        thread.finished.connect(thread.deleteLater)
+        thread.start()
+
+    def _handle_command_generated(self, query: str, syntax: str, source: str):
+        sender = self.sender()
+        req_id = getattr(sender, "request_id", None)
+        self._on_command_generated(query, syntax, source, request_id=req_id)
+
+    def _on_command_generated(self, query: str, syntax: str, source: str, request_id: Optional[int] = None):
+        if request_id is not None and request_id != self._request_id:
+            return
         if self.name_input.text().strip() != query:
             return
         
         if syntax:
+            prev_generated = self._last_generated_cmd
             self._last_generated_cmd = syntax
             self.preview_code_lbl.setText(syntax)
             self.source_badge.setText(f"✓ {source}")
@@ -1009,11 +1136,23 @@ class CommandItemEditDialog(QDialog):
             
             # Automatically populate command input if currently empty or holding prior auto-gen
             cur_cmd = self.cmd_input.text().strip()
-            if not cur_cmd or cur_cmd == self._last_generated_cmd:
+            if not cur_cmd or cur_cmd == prev_generated:
                 self.cmd_input.setText(syntax)
         else:
             self.preview_code_lbl.setText(f"# Executable syntax for: {query}")
             self.source_badge.setText("Template")
+
+    def done(self, result):
+        self._debounce_timer.stop()
+        self._request_id += 1
+        self._cancel_active_thread()
+        super().done(result)
+
+    def closeEvent(self, event):
+        self._debounce_timer.stop()
+        self._request_id += 1
+        self._cancel_active_thread()
+        super().closeEvent(event)
 
     def _accept_preview_syntax(self):
         code = self.preview_code_lbl.text().strip()

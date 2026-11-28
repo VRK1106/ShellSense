@@ -1,9 +1,10 @@
-# Core Dependencies
-PyQt6
-keyboard
-joblib
-pandas
-scikit-learn
-
-# Development & Build
-pip-tools
+PyQt6>=6.4,<7
+keyboard>=0.13,<1
+joblib>=1.2,<2
+pandas>=1.5,<3
+scikit-learn>=1.2,<2
+fastapi>=0.100,<1
+uvicorn>=0.23,<1
+firebase-admin>=6.0,<7
+cryptography>=41.0,<45
+pywin32>=305,<400; sys_platform == "win32"

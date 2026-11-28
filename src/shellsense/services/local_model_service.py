@@ -2,7 +2,7 @@ import re
 import json
 import urllib.request
 from typing import List, Dict, Any, Optional
-from shellsense.services.brain_service import BrainService
+from shellsense.services.brain_service import BrainService, get_brain
 from shellsense.core.config import SAFE_COMMANDS
 from shellsense.core.logger import logger
 
@@ -63,7 +63,7 @@ class LocalModelService:
     _instance: Optional['LocalModelService'] = None
 
     def __init__(self):
-        self.brain = BrainService()
+        self.brain = get_brain()
 
     @classmethod
     def get_instance(cls) -> 'LocalModelService':
@@ -85,7 +85,7 @@ class LocalModelService:
         direct_matches = []
         try:
             from shellsense.services.math_parser import evaluate_math
-            is_match, match_res = evaluate_math(cleaned)
+            is_match, match_res = evaluate_math(cleaned, execute=False)
             if is_match and match_res:
                 res_str = str(match_res).strip()
                 if not any(k in res_str for k in ("Active Windows Startup", "Available Functions")):
@@ -110,11 +110,17 @@ class LocalModelService:
                         title = res_str
                         if any(c in res_str.lower() for c in ("inr", "usd", "eur", "gbp", "km", "miles", "celsius", "fahrenheit", "kg", "lbs", "cm", "meter", "foot", "inch", "yard")):
                             icon = "💱"
-                        elif "timer" in cleaned or "remind" in cleaned:
+                        elif "timer" in cleaned or "alarm" in cleaned or "remind" in cleaned:
                             icon = "⏱️"
+                            intent_type = "direct_action"
+                        elif res_str.startswith(("Press Enter to clean", "Press Enter to disable")):
+                            icon = "⚙️"
                             intent_type = "direct_action"
                         elif "download" in cleaned or "file" in cleaned or "\\" in res_str or "/" in res_str:
                             icon = "📂"
+                            intent_type = "direct_action"
+                        elif res_str.startswith("Press Enter to "):
+                            icon = "⚡"
                             intent_type = "direct_action"
                         elif "copied" in res_str.lower() or "snippet" in res_str.lower():
                             icon = "📋"
@@ -133,9 +139,9 @@ class LocalModelService:
         except Exception as e:
             logger.debug(f"Direct feature eval error: {e}")
 
-        # Ensure brain model thread has finished loading before classifying
-        if not self.brain.is_healthy() and hasattr(self.brain, '_load_thread') and self.brain._load_thread.is_alive():
-            self.brain._load_thread.join(timeout=2.0)
+        # Lazy-load the shared model (this runs on a worker thread, not the GUI thread)
+        if not self.brain.is_healthy() and not self.brain._load_attempted:
+            self.brain.load_model()
 
         if not self.brain.is_healthy():
             # Allow fallback if model is still loading or unavailable
@@ -283,8 +289,8 @@ class LocalModelService:
             if match:
                 try:
                     return re.sub(pattern, replacement, p_lower).strip()
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.debug(f"Fallback syntax substitution failed: {e}")
 
         # Check intent classification from BrainService
         try:
@@ -297,8 +303,8 @@ class LocalModelService:
                     meta = INTENT_METADATA.get(intent)
                     if meta and meta.get("default_cmd"):
                         return meta["default_cmd"]
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"Brain fallback syntax lookup failed: {e}")
 
         # If user typed something that already looks like shell syntax
         if any(p_lower.startswith(x) for x in ["get-", "set-", "stop-", "start-", "ping", "dir", "ls", "netstat", "ipconfig", "wsl", "taskkill", "shutdown", "rundll32", "curl", "git", "docker", "ssh"]):

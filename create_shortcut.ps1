@@ -1,25 +1,36 @@
-$WshShell = New-Object -ComObject WScript.Shell
+﻿$WshShell = New-Object -ComObject WScript.Shell
 $DesktopPath = [Environment]::GetFolderPath('Desktop')
 $StartupPath = [Environment]::GetFolderPath('Startup')
+$ProjectRoot = $PSScriptRoot
+
+if (-not $ProjectRoot) {
+    Write-Error "Error: Cannot determine project root because `$PSScriptRoot is empty. Please run this script directly from file."
+    exit 1
+}
+
+$MainScript = Join-Path $ProjectRoot "src\main.py"
 
 # Desktop Shortcut
 $Shortcut = $WshShell.CreateShortcut("$DesktopPath\ShellSense.lnk")
 $Shortcut.TargetPath = "pythonw.exe" 
-$Shortcut.Arguments = """d:\Non_Academic\Project\CommandGenerator\src\shellsense\ui\interface.py"""
-$Shortcut.WorkingDirectory = "d:\Non_Academic\Project\CommandGenerator"
+$Shortcut.Arguments = "`"$MainScript`""
+$Shortcut.WorkingDirectory = "$ProjectRoot"
 $Shortcut.IconLocation = "shell32.dll,24"
 $Shortcut.Description = "Launch ShellSense Command Generator"
 $Shortcut.Save()
 
-# Startup Shortcut
-$StartupShortcut = $WshShell.CreateShortcut("$StartupPath\ShellSense.lnk")
-$StartupShortcut.TargetPath = "pythonw.exe" 
-$StartupShortcut.Arguments = """d:\Non_Academic\Project\CommandGenerator\src\shellsense\ui\interface.py"""
-$StartupShortcut.WorkingDirectory = "d:\Non_Academic\Project\CommandGenerator"
-$StartupShortcut.IconLocation = "shell32.dll,24"
-$StartupShortcut.Description = "Launch ShellSense Command Generator"
-$StartupShortcut.Save()
+# Clean up legacy startup folder shortcut to prevent duplicate boot instances
+$LegacyStartupLnk = Join-Path $StartupPath "ShellSense.lnk"
+if (Test-Path $LegacyStartupLnk) {
+    Remove-Item -Path $LegacyStartupLnk -Force
+}
+
+# Ensure Windows startup is configured via the standard Windows Run registry key
+$RunKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+$PythonwCmd = (Get-Command pythonw.exe -ErrorAction SilentlyContinue)
+$PythonwPath = if ($PythonwCmd) { $PythonwCmd.Source } else { "pythonw.exe" }
+Set-ItemProperty -Path $RunKey -Name "ShellSense" -Value "`"$PythonwPath`" `"$MainScript`""
 
 Write-Host "✅ ShellSense shortcut updated on your Desktop!" -ForegroundColor Green
-Write-Host "✅ ShellSense added to system startup!" -ForegroundColor Green
+Write-Host "✅ ShellSense configured for Windows startup (Registry Run key)!" -ForegroundColor Green
 Write-Host "💡 Note: The app will start in the background. Look for the search icon in your System Tray (bottom right)!" -ForegroundColor Cyan

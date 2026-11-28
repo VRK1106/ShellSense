@@ -17,7 +17,10 @@ app = FastAPI(title="ShellSense Web API")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[
+        "http://127.0.0.1:8000",
+        "http://localhost:8000",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -136,12 +139,24 @@ def synthesize_command(payload: PromptPayload):
 
 # --- Native File Chooser Dialog Endpoint ---
 import asyncio
+import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
 _dialog_pool = ThreadPoolExecutor(max_workers=2)
+_DEFAULT_DIALOG_TITLE = "Select Target File for Shortcut"
+_MAX_DIALOG_TITLE_LEN = 120
 
-def _open_native_file_dialog(title: str = "Select Target File for Shortcut") -> Optional[str]:
+
+def _sanitize_dialog_title(title: Optional[str]) -> str:
+    if not title:
+        return _DEFAULT_DIALOG_TITLE
+    cleaned = re.sub(r"[\r\n\x00]+", " ", str(title)).strip()
+    return cleaned[:_MAX_DIALOG_TITLE_LEN] or _DEFAULT_DIALOG_TITLE
+
+
+def _open_native_file_dialog(title: str = _DEFAULT_DIALOG_TITLE) -> Optional[str]:
+    safe_title = _sanitize_dialog_title(title)
     # 1. Try tkinter (standard Python GUI)
     try:
         import tkinter as tk
@@ -149,7 +164,7 @@ def _open_native_file_dialog(title: str = "Select Target File for Shortcut") -> 
         root = tk.Tk()
         root.withdraw()
         root.attributes("-topmost", True)
-        selected = filedialog.askopenfilename(title=title)
+        selected = filedialog.askopenfilename(title=safe_title)
         root.destroy()
         if selected:
             return os.path.normpath(selected)
@@ -163,11 +178,19 @@ def _open_native_file_dialog(title: str = "Select Target File for Shortcut") -> 
         ps_script = (
             "Add-Type -AssemblyName System.Windows.Forms; "
             "$f = New-Object System.Windows.Forms.OpenFileDialog; "
-            f"$f.Title = '{title}'; "
+            "$f.Title = $env:SHELLSENSE_DIALOG_TITLE; "
             "$f.Filter = 'All Files (*.*)|*.*'; "
             "if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $f.FileName }"
         )
-        res = subprocess.run(["powershell", "-NoProfile", "-Command", ps_script], capture_output=True, text=True, timeout=30)
+        env = os.environ.copy()
+        env["SHELLSENSE_DIALOG_TITLE"] = safe_title
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=env,
+        )
         output = res.stdout.strip()
         if output:
             return os.path.normpath(output)
@@ -178,13 +201,12 @@ def _open_native_file_dialog(title: str = "Select Target File for Shortcut") -> 
     return None
 
 class FileDialogPayload(BaseModel):
-    title: Optional[str] = "Select Target File for Shortcut"
+    title: Optional[str] = _DEFAULT_DIALOG_TITLE
 
 @app.post("/api/choose-file")
-@app.get("/api/choose-file")
 async def api_choose_file(payload: Optional[FileDialogPayload] = None):
-    title = payload.title if payload and payload.title else "Select Target File for Shortcut"
-    loop = asyncio.get_event_loop()
+    title = _sanitize_dialog_title(payload.title if payload else None)
+    loop = asyncio.get_running_loop()
     chosen_path = await loop.run_in_executor(_dialog_pool, _open_native_file_dialog, title)
     return {
         "file_path": chosen_path,

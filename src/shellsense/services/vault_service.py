@@ -38,9 +38,12 @@ class VaultService:
         Compatible with WebCrypto API standards.
         Format: ENC:GCM:<salt_b64>:<iv_b64>:<ciphertext_with_tag_b64>
         """
-        if not plain_text or not master_password:
+        if not master_password:
+            raise ValueError("Master password must not be empty.")
+
+        if not plain_text:
             return plain_text
-        
+
         if cls.is_encrypted(plain_text):
             return plain_text
 
