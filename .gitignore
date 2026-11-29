@@ -17,3 +17,8 @@ scratch/
 *.db
 
 *.bak
+.agent/
+.agents/
+.gemini/
+.gsd/
+
