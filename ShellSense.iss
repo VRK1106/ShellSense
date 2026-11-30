@@ -1,6 +1,6 @@
 [Setup]
 AppName=ShellSense
-AppVersion=1.4.0
+AppVersion=1.5.0
 DefaultDirName={localappdata}\Programs\ShellSense
 DefaultGroupName=ShellSense
 UninstallDisplayIcon={app}\ShellSense.exe
@@ -8,7 +8,7 @@ PrivilegesRequired=lowest
 Compression=lzma2/fast
 SolidCompression=yes
 OutputDir=dist
-OutputBaseFilename=ShellSense_Setup_v1.4.0
+OutputBaseFilename=ShellSense_Setup_v1.5.0
 
 [Files]
 Source: "dist\ShellSense\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
