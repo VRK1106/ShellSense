@@ -580,9 +580,9 @@ def normalize_math(query: str) -> str:
     q = re.sub(rf"^{n}\s+is\s+what\s+percent(?:age)?\s+of\s+{n}$", r"(\1 / \2 * 100)", q)
     q = re.sub(rf"^{n}\s+out of\s+{n}\s+(?:in|as)\s+percent(?:age)?$", r"(\1 / \2 * 100)", q)
     q = re.sub(rf"^(?:tip|gst|vat|tax|service charge)\s+{n}\s*(?:%|percent)\s+(?:on|of|for)\s+{n}$",
-               r"(\2 * \1 / 100)", q)
+               r"round(\2 * \1 / 100, 2)", q)
     q = re.sub(rf"^{n}\s*(?:%|percent)\s+(?:tip|gst|vat|tax|service charge)\s+(?:on|of|for)\s+{n}$",
-               r"(\2 * \1 / 100)", q)
+               r"round(\2 * \1 / 100, 2)", q)
     q = re.sub(rf"^{n}\s*(?:%|percent)\s+(?:off|discount)\s+(?:on\s+|of\s+)?{n}$", r"(\2 * (1 - \1 / 100))", q)
     q = re.sub(rf"^{n}\s+(?:with|after)\s+{n}\s*(?:%|percent)\s+discount$", r"(\1 * (1 - \2 / 100))", q)
     q = re.sub(rf"^add\s+{n}\s*(?:%|percent)\s+(?:to|on)\s+{n}$", r"(\2 * (1 + \1 / 100))", q)

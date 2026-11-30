@@ -49,6 +49,17 @@ def load_cached_rates():
             except Exception:
                 pass
 
+def rates_age_note() -> str:
+    """Empty when rates are fresh (<2 days); else says how old they are."""
+    try:
+        mtime = os.path.getmtime(RATES_FILE)
+    except OSError:
+        return " (approx. offline rates)"
+    import time
+    if time.time() - mtime < 2 * 86400:
+        return ""
+    return f" (rates from {datetime.date.fromtimestamp(mtime).isoformat()})"
+
 def fetch_live_rates_async():
     def fetch():
         import time
@@ -545,7 +556,7 @@ def evaluate_conversion(query: str):
                 converted = usd_val * dest_rate
                 rate = dest_rate / src_rate
                 rate_str = f"{rate:.4f}" if rate >= 0.01 else f"{rate:.6g}"
-                return True, f"{converted:,.2f} {dest_curr} (1 {src_curr} = {rate_str} {dest_curr})"
+                return True, f"{converted:,.2f} {dest_curr} (1 {src_curr} = {rate_str} {dest_curr}){rates_age_note()}"
             except (ZeroDivisionError, ValueError):
                 return True, f"Error: Exchange rate unavailable for {src_curr} to {dest_curr}"
 

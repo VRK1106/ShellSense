@@ -34,3 +34,15 @@ def test_time_in_city_and_unknown_city():
 
 def test_round_with_two_args():
     assert evaluate_math("round(2.567,2)") == (True, "2.57")
+
+
+def test_tip_rounds_to_cents():
+    assert evaluate_math("tip 18% on 54.20") == (True, "9.76")
+    assert evaluate_math("18% tip on 54.20") == (True, "9.76")
+
+
+def test_stale_rates_are_labelled(monkeypatch):
+    from shellsense.services import conversion_parser as cp
+    monkeypatch.setattr(cp.os.path, "getmtime", lambda p: 0)
+    ok, res = evaluate_math("100 usd to inr")
+    assert ok and "rates from 1970" in res
