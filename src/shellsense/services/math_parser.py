@@ -438,6 +438,12 @@ def evaluate_math(query: str, execute: bool = False):
     if is_shortcut:
         return True, shortcut_res
 
+    # Try app / folder launcher (after user's own shortcuts so aliases win)
+    from shellsense.services.app_launcher import evaluate_app_launch
+    is_app, app_res = evaluate_app_launch(query, execute=execute)
+    if is_app:
+        return True, app_res
+
     # Try background timers next
     from shellsense.services.timer_service import evaluate_timer
     is_timer, timer_res = evaluate_timer(query, execute=execute)
