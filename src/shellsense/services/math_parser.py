@@ -303,7 +303,8 @@ def evaluate_snippets(query: str):
     
     q = query.lower().strip()
     clean_q = re.sub(r'^(?:copy\s+my|paste\s+my|get\s+my|show\s+my|my|copy|paste|get)\s+', '', q).strip()
-    if not clean_q:
+    # A bare launcher verb is not a snippet name (it would match "Openrouter key" etc.)
+    if not clean_q or clean_q in ('open', 'launch', 'start', 'run'):
         return False, None
 
     raw_snippets = load_snippets()

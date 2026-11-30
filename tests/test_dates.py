@@ -46,3 +46,20 @@ def test_stale_rates_are_labelled(monkeypatch):
     monkeypatch.setattr(cp.os.path, "getmtime", lambda p: 0)
     ok, res = evaluate_math("100 usd to inr")
     assert ok and "rates from 1970" in res
+
+
+@pytest.mark.parametrize("q,task", [
+    ("timer 1 min coffee", "Coffee"),
+    ("timer 10 minutes to eat", "Eat"),
+])
+def test_timer_task_with_or_without_to(q, task):
+    ok, res = evaluate_math(q)
+    assert ok and f"'{task}'" in res and "Error" not in res
+
+
+def test_timer_plain_still_works():
+    assert evaluate_math("timer 5 min") == (True, "Press Enter to set timer 'Timer' for 5.0 minutes")
+
+
+def test_bare_open_is_not_a_snippet():
+    assert evaluate_math("open") == (False, None)

@@ -205,10 +205,10 @@ def evaluate_timer(query: str, execute: bool = False):
         unit = match3.group(2)
         return _build_timer_response("Timer", value, unit, execute)
 
-    # Pattern 4: timer [time] to [task]
-    # e.g., timer 10 minutes to eat
+    # Pattern 4: timer [time] [to] [task]
+    # e.g., timer 10 minutes to eat, timer 1 min coffee
     match4 = re.match(
-        rf'^timer\s+(-?\d+(?:\.\d+)?)\s*{unit_pat}\s+to\s+(.+?)$',
+        rf'^timer\s+(-?\d+(?:\.\d+)?)\s*{unit_pat}\s+(?:to\s+)?([a-z].*?)$',
         q
     )
     if match4:
