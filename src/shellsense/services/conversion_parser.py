@@ -7,6 +7,7 @@ import threading
 import os
 import datetime
 from shellsense.core.logger import logger
+from shellsense.core.config import USER_DIR
 from shellsense.services.phrasing import normalize_conversion, parse_translation_request
 
 # Currency rates cache relative to USD (1.0 USD = X Currency)
@@ -31,30 +32,36 @@ STATIC_CURRENCY_RATES = {
 }
 
 CURRENCY_RATES = STATIC_CURRENCY_RATES.copy()
-RATES_FILE = os.path.join(os.path.dirname(__file__), "currency_rates.json")
+# Seed shipped with the app (read-only); live updates go to the user data folder,
+# because the install folder may not be writable (e.g. Program Files).
+BUNDLED_RATES_FILE = os.path.join(os.path.dirname(__file__), "currency_rates.json")
+RATES_FILE = os.path.join(USER_DIR, "currency_rates.json")
 _rates_loaded = False
 _rates_lock = threading.Lock()
 
 def load_cached_rates():
-    if os.path.exists(RATES_FILE):
+    for path in (BUNDLED_RATES_FILE, RATES_FILE):  # user file last so it wins
+        if not os.path.exists(path):
+            continue
         try:
-            with open(RATES_FILE, 'r', encoding='utf-8') as f:
+            with open(path, 'r', encoding='utf-8') as f:
                 cached = json.load(f)
                 if isinstance(cached, dict):
                     CURRENCY_RATES.update(cached)
         except Exception as e:
-            try:
-                from shellsense.core.logger import logger
-                logger.warning(f"Error loading cached currency rates: {e}")
-            except Exception:
-                pass
+            logger.warning(f"Error loading cached currency rates: {e}")
 
 def rates_age_note() -> str:
     """Empty when rates are fresh (<2 days); else says how old they are."""
-    try:
-        mtime = os.path.getmtime(RATES_FILE)
-    except OSError:
+    mtimes = []
+    for path in (RATES_FILE, BUNDLED_RATES_FILE):
+        try:
+            mtimes.append(os.path.getmtime(path))
+        except OSError:
+            pass
+    if not mtimes:
         return " (approx. offline rates)"
+    mtime = max(mtimes)
     import time
     if time.time() - mtime < 2 * 86400:
         return ""
