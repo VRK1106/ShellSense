@@ -22,3 +22,22 @@ scratch/
 .gemini/
 .gsd/
 
+
+# Local agent-workflow scaffolding and dev notes (not part of the app)
+/GSD-STYLE.md
+/PROJECT_RULES.md
+/model_capabilities.yaml
+/adapters/
+/docs/
+/scripts/
+/reports/
+/showcase_screenshots/
+
+# Generated dumps and paper drafts
+/codebase_backbone.txt
+/codebase_summary.txt
+/introduction_draft.txt
+/methodology_draft.txt
+/results.txt
+/version1.txt
+/version2.txt
