@@ -236,7 +236,7 @@ def is_math_expression(expression: str) -> bool:
         clean_expr = re.sub(rf'\b{re.escape(name)}\b', '', clean_expr)
     
     # Now check if it only contains digits, dots, spaces, and basic operators
-    return bool(clean_expr.strip()) and bool(re.match(r'^[0-9+\-*/().\s^%]+$', clean_expr))
+    return bool(clean_expr.strip()) and bool(re.match(r'^[0-9+\-*/().,\s^%]+$', clean_expr))
 
 def evaluate_help(query: str):
     q = query.lower().strip()
@@ -443,6 +443,12 @@ def evaluate_math(query: str, execute: bool = False):
     is_timer, timer_res = evaluate_timer(query, execute=execute)
     if is_timer:
         return True, timer_res
+
+    # Try date and city-time queries
+    from shellsense.services.date_parser import evaluate_date
+    is_date, date_res = evaluate_date(query)
+    if is_date:
+        return True, date_res
 
     # Try unit/currency/timezone/base conversions first
     from shellsense.services.conversion_parser import evaluate_conversion, evaluate_translation
