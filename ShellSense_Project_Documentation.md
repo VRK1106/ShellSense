@@ -45,7 +45,7 @@ By combining an on-device ML brain, natural language processing, real-time cloud
 | **AI Model** | Custom-trained scikit-learn pipeline (shellsense_v3.pkl) |
 | **Cloud** | Firebase Firestore |
 | **AI Integration** | Groq API (Qwen3 LLM) |
-| **License** | MIT |
+| **License** | GPL v3 |
 | **Repository** | https://github.com/VRK1106/ShellSense |
 | **Live Demo** | https://shellsense.onrender.com |
 
@@ -551,7 +551,7 @@ The Windows launcher market is dominated by tools that are too complex (PowerToy
 | **Glassmorphism UI** | ✅ Premium | ⚠️ Basic | ✅ Yes | ❌ No |
 | **Currency (Live)** | ✅ Yes | ❌ No | ✅ Plugin | ⚠️ Plugin |
 | **File Copy to Clipboard** | ✅ Native API | ❌ No | ⚠️ Limited | ❌ No |
-| **Free & Open Source** | ✅ MIT | ✅ MIT | ❌ Freemium | ✅ MIT |
+| **Free & Open Source** | ✅ GPL v3 | ✅ MIT | ❌ Freemium | ✅ MIT |
 
 ---
 
@@ -573,7 +573,7 @@ Zero-knowledge credential storage, on-device decryption, no reliance on browser-
 
 ## 15. Business Model
 
-### Current Stage: Open Source (MIT)
+### Current Stage: Open Source (GPL v3)
 
 Community-building, user feedback, and portfolio demonstration.
 
@@ -708,4 +708,4 @@ lock screen
 ---
 
 *Document Version: 1.3.0 | October 2026*
-*ShellSense is MIT-licensed — open to contributions at github.com/VRK1106/ShellSense*
+*ShellSense is licensed under GPL v3 — open to contributions at github.com/VRK1106/ShellSense*

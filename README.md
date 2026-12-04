@@ -4,7 +4,7 @@
   <img src="https://img.shields.io/badge/ShellSense-v1.5.1-blueviolet?style=for-the-badge&logo=quicktime" alt="ShellSense Version">
   <img src="https://img.shields.io/badge/Platform-Windows-0078D6?style=for-the-badge&logo=windows" alt="Platform: Windows">
   <img src="https://img.shields.io/badge/UI-PyQt6-41CD52?style=for-the-badge&logo=qt" alt="UI: PyQt6">
-  <img src="https://img.shields.io/badge/License-MIT-green?style=for-the-badge" alt="License: MIT">
+  <img src="https://img.shields.io/badge/License-GPL%20v3-blue?style=for-the-badge" alt="License: GPL v3">
 </p>
 
 ---
