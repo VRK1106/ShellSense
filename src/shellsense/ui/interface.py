@@ -25,6 +25,7 @@ from shellsense.services.executor import CommandExecutor
 from shellsense.ui.widgets import ScrollableLabel, ViewerTabWidget, TokenizedBar, SuggestionsDropdown
 from shellsense.ui.dialogs import VaultPasswordDialog, DestructiveConfirmDialog, RegistrationDialog
 from shellsense.core.logger import logger
+from shellsense.core.query_history import QueryHistory
 from shellsense.core.constants import (
     CONVERSION_CATEGORIES_UNITS,
     CURRENCY_NAMES,
@@ -112,6 +113,8 @@ class ShellSenseUI(QWidget):
             logger.info("Loading BrainService...")
             self.brain = get_brain()
             self.last_math_result = None
+            self.query_history = QueryHistory()
+            self._history_shown = ""
             self.active_timers = []
             self._predict_worker = None
             self._predict_request_id = 0
@@ -2025,6 +2028,10 @@ class ShellSenseUI(QWidget):
     def on_text_changed(self):
         # Reset math results, clear error states, and collapse UI if the search query is modified
         self.last_math_result = None
+        if self.search_bar.text() != self._history_shown:
+            # User edited a recalled entry (or typed fresh): leave history browsing.
+            self.query_history.reset()
+            self._history_shown = ""
         self._cancel_predict_worker()
         if self.result_label.isVisible() or (hasattr(self, 'result_actions_widget') and self.result_actions_widget.isVisible()) or (hasattr(self, 'viewer_tabs') and self.viewer_tabs.isVisible()):
             self.result_label.setVisible(False)
@@ -2192,6 +2199,7 @@ class ShellSenseUI(QWidget):
             return
         
         self.last_query = user_text
+        self.query_history.add(user_text)
 
         # Preview destructive system tuner commands before executing
         from shellsense.services.system_tuner import evaluate_system_tuner
@@ -2570,6 +2578,19 @@ class ShellSenseUI(QWidget):
                     placeholder = self.search_bar.placeholderText()
                     if placeholder and placeholder != TokenizedBar.DEFAULT_PLACEHOLDER:
                         self.search_bar.setText(placeholder)
+                    return True
+            if event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+                # Shell-style history recall; only when the bar is empty or already browsing history.
+                current = self.search_bar.text()
+                if current == "" or current == self._history_shown:
+                    recalled = (
+                        self.query_history.previous()
+                        if event.key() == Qt.Key.Key_Up
+                        else self.query_history.next()
+                    )
+                    if recalled is not None:
+                        self._history_shown = recalled
+                        self.search_bar.setText(recalled)
                     return True
 
         if event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
