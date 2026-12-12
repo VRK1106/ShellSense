@@ -2412,6 +2412,17 @@ class ShellSenseUI(QWidget):
         logger.info(f"Brain predicted intent '{intent}' with confidence {confidence:.2f} for query '{user_text}'")
         
         if intent in ("MODEL_UNAVAILABLE", "NEUTRAL") or confidence < 0.15:
+            from html import escape
+            from shellsense.services.did_you_mean import suggest_command
+            guess = suggest_command(user_text)
+            if guess:
+                self.show_result_message(
+                    f"<span style='color: #fbbf24;'>Not sure what you mean.</span> Did you mean "
+                    f"<code>{escape(guess)}</code>?",
+                    show_actions=False,
+                    auto_hide=False
+                )
+                return
             self.show_result_message(
                 "<span style='color: #fbbf24;'>Not sure what you mean.</span> Try "
                 "<code>15 eur to inr</code> · <code>5 feet in cm</code> · <code>20% of 80</code> · "
