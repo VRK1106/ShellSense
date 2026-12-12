@@ -21,7 +21,7 @@ A keyboard-first command palette for Windows 10/11. Press a hotkey, type, get an
 | `10 miles to km`, `72 f to c` | Unit conversion |
 | `100 usd to eur` | Currency (cached rates; stale rates are labelled) |
 | `10:30 am est to ist`, `time in tokyo` | Timezone conversion |
-| `today`, `days until dec 25` | Date math |
+| `today`, `days until 2026-12-25` | Date math |
 | `timer 5 min tea`, `stop timer` | Background timer with a Windows alert |
 | `open notepad`, `launch chrome`, `open downloads` | Launch apps and folders |
 | `open last download`, `copy last download` | Act on your newest download |
