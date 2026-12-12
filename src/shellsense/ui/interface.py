@@ -115,6 +115,11 @@ class ShellSenseUI(QWidget):
             self.last_math_result = None
             self.query_history = QueryHistory()
             self._history_shown = ""
+            self._preview_visible = False
+            self._preview_timer = QTimer(self)
+            self._preview_timer.setSingleShot(True)
+            self._preview_timer.setInterval(150)
+            self._preview_timer.timeout.connect(self._update_live_preview)
             self.active_timers = []
             self._predict_worker = None
             self._predict_request_id = 0
@@ -613,6 +618,8 @@ class ShellSenseUI(QWidget):
         self.snooze_timer(val)
 
     def show_result_message(self, text, show_actions=True, auto_hide=False):
+        self._preview_timer.stop()
+        self._preview_visible = False
         # Keep the question visible (the input is cleared after Enter): small muted echo above the answer.
         echo = ""
         q_echo = (getattr(self, "last_query", "") or "").strip()
@@ -931,6 +938,8 @@ class ShellSenseUI(QWidget):
         if hasattr(self, 'typing_timer'):
             self.typing_timer.stop()
         self._cancel_predict_worker()
+        self._preview_timer.stop()
+        self._preview_visible = False
         self.result_label.setVisible(False)
         if hasattr(self, 'result_actions_widget'):
             self.result_actions_widget.setVisible(False)
@@ -2033,6 +2042,11 @@ class ShellSenseUI(QWidget):
             self.query_history.reset()
             self._history_shown = ""
         self._cancel_predict_worker()
+        self._preview_timer.start()
+        if self._preview_visible and self.search_bar.text().strip():
+            # A live preview is showing: keep the window steady; the debounced update refreshes it.
+            return
+        self._preview_visible = False
         if self.result_label.isVisible() or (hasattr(self, 'result_actions_widget') and self.result_actions_widget.isVisible()) or (hasattr(self, 'viewer_tabs') and self.viewer_tabs.isVisible()):
             self.result_label.setVisible(False)
             if hasattr(self, 'result_actions_widget'):
@@ -2083,6 +2097,49 @@ class ShellSenseUI(QWidget):
                 self.translation_widget.setVisible(False)
                 self.setFixedSize(600, 88)
                 self.center_on_screen()
+
+    def _update_live_preview(self):
+        """Show what Enter would do for the current text, without running anything."""
+        text = self.search_bar.text().strip()
+        panels = ('timer_widget', 'alarm_widget', 'alert_widget', 'conversion_widget', 'translation_widget')
+        if any(hasattr(self, p) and getattr(self, p).isVisible() for p in panels):
+            return
+        preview = None
+        if text and len(text) <= 120:
+            try:
+                is_math, result = evaluate_math(text, execute=False)
+            except Exception:
+                is_math, result = False, None
+            result = str(result or "").strip()
+            if (is_math and result and len(result) <= 200 and "<" not in result
+                    and not result.startswith(("Open ", "Error"))):
+                from html import escape
+                if result.startswith("Press Enter"):
+                    preview = f"<span style='color: #94a3b8;'>{escape(result)}</span>"
+                else:
+                    preview = (f"<b>{escape(result)}</b> "
+                               "<span style='color: #64748b; font-size: 12px;'>Enter to copy</span>")
+        if preview:
+            self.result_label.setText(preview)
+            self.result_label.setVisible(True)
+            if hasattr(self, 'divider'):
+                self.divider.setVisible(True)
+            if hasattr(self, 'result_actions_widget'):
+                self.result_actions_widget.setVisible(False)
+            if not self._preview_visible:
+                self.setFixedSize(620, 110)
+                self.center_on_screen()
+            self._preview_visible = True
+        elif self._preview_visible:
+            self._hide_live_preview()
+
+    def _hide_live_preview(self):
+        self._preview_visible = False
+        self.result_label.setVisible(False)
+        if hasattr(self, 'divider'):
+            self.divider.setVisible(False)
+        self.setFixedSize(620, 60)
+        self.center_on_screen()
 
     def _cancel_predict_worker(self):
         self._predict_request_id = getattr(self, "_predict_request_id", 0) + 1
@@ -2177,7 +2234,9 @@ class ShellSenseUI(QWidget):
             return
 
         self._cancel_predict_worker()
-            
+        self._preview_timer.stop()
+        self._preview_visible = False
+
         if user_text.lower() in ("exit", "quit", "close"):
             logger.info("Direct exit command received. Shutting down...")
             try:
