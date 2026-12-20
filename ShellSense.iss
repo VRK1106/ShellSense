@@ -3,6 +3,7 @@ AppName=ShellSense
 AppVersion=1.5.1
 DefaultDirName={localappdata}\Programs\ShellSense
 DefaultGroupName=ShellSense
+SetupIconFile=assets\shellsense.ico
 UninstallDisplayIcon={app}\ShellSense.exe
 PrivilegesRequired=lowest
 Compression=lzma2/fast

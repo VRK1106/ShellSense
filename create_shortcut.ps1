@@ -17,7 +17,7 @@ $Shortcut = $WshShell.CreateShortcut("$DesktopPath\ShellSense.lnk")
 $Shortcut.TargetPath = "pythonw.exe" 
 $Shortcut.Arguments = "`"$MainScript`""
 $Shortcut.WorkingDirectory = "$ProjectRoot"
-$Shortcut.IconLocation = "shell32.dll,24"
+$Shortcut.IconLocation = (Join-Path $ProjectRoot "assets\shellsense.ico")
 $Shortcut.Description = "Launch ShellSense Command Generator"
 $Shortcut.Save()
 

@@ -74,6 +74,7 @@ exe = EXE(
     strip=False,
     upx=False,
     console=False,
+    icon=os.path.join(SPECPATH, 'assets', 'shellsense.ico'),
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,
