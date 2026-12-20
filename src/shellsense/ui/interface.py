@@ -48,6 +48,30 @@ _ACTIVE_PREDICT_WORKERS: set[QThread] = set()
 BASE_SIZE = (620, 88)
 
 
+def build_app_icon() -> QIcon:
+    """Draws the ShellSense mark (rounded dark tile with a blue prompt chevron); Windows has no theme icons."""
+    from PyQt6.QtGui import QPixmap, QPainter, QColor, QPen
+    from PyQt6.QtCore import QPointF, QRectF
+    icon = QIcon()
+    for size in (16, 24, 32, 48, 64):
+        pm = QPixmap(size, size)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setBrush(QColor("#1e293b"))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawRoundedRect(QRectF(0, 0, size, size), size * 0.22, size * 0.22)
+        pen = QPen(QColor("#60a5fa"), max(1.6, size * 0.11))
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        p.setPen(pen)
+        p.drawPolyline([QPointF(size * 0.30, size * 0.30), QPointF(size * 0.52, size * 0.50), QPointF(size * 0.30, size * 0.70)])
+        p.drawLine(QPointF(size * 0.58, size * 0.72), QPointF(size * 0.76, size * 0.72))
+        p.end()
+        icon.addPixmap(pm)
+    return icon
+
+
 class FullNameDelegate(QStyledItemDelegate):
     """Closed combo shows the short code; the dropdown list shows the full name stored in UserRole."""
 
@@ -1137,11 +1161,7 @@ class ShellSenseUI(QWidget):
     
     def initTray(self):
         self.tray_icon = QSystemTrayIcon(self)
-        # Use a standard system icon with a more robust fallback
-        icon = QIcon.fromTheme("system-search")
-        if icon.isNull():
-            # Fallback to a standard platform icon if theme icon is missing
-            icon = self.style().standardIcon(self.style().StandardPixmap.SP_FileDialogContentsView)
+        icon = build_app_icon()
         
         self.tray_icon.setIcon(icon) 
         

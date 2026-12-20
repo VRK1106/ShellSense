@@ -1,4 +1,6 @@
-﻿$WshShell = New-Object -ComObject WScript.Shell
+﻿param([switch]$Startup)
+
+$WshShell = New-Object -ComObject WScript.Shell
 $DesktopPath = [Environment]::GetFolderPath('Desktop')
 $StartupPath = [Environment]::GetFolderPath('Startup')
 $ProjectRoot = $PSScriptRoot
@@ -25,12 +27,14 @@ if (Test-Path $LegacyStartupLnk) {
     Remove-Item -Path $LegacyStartupLnk -Force
 }
 
-# Ensure Windows startup is configured via the standard Windows Run registry key
-$RunKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
-$PythonwCmd = (Get-Command pythonw.exe -ErrorAction SilentlyContinue)
-$PythonwPath = if ($PythonwCmd) { $PythonwCmd.Source } else { "pythonw.exe" }
-Set-ItemProperty -Path $RunKey -Name "ShellSense" -Value "`"$PythonwPath`" `"$MainScript`""
+# Start-with-Windows is opt-in (the installer leaves it unchecked too): run with -Startup to enable it.
+if ($Startup) {
+    $RunKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+    $PythonwCmd = (Get-Command pythonw.exe -ErrorAction SilentlyContinue)
+    $PythonwPath = if ($PythonwCmd) { $PythonwCmd.Source } else { "pythonw.exe" }
+    Set-ItemProperty -Path $RunKey -Name "ShellSense" -Value "`"$PythonwPath`" `"$MainScript`""
+}
 
 Write-Host "✅ ShellSense shortcut updated on your Desktop!" -ForegroundColor Green
-Write-Host "✅ ShellSense configured for Windows startup (Registry Run key)!" -ForegroundColor Green
+if ($Startup) { Write-Host "✅ ShellSense configured for Windows startup (Registry Run key)!" -ForegroundColor Green }
 Write-Host "💡 Note: The app will start in the background. Look for the search icon in your System Tray (bottom right)!" -ForegroundColor Cyan
