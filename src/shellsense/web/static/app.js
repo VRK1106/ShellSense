@@ -157,11 +157,29 @@ const app = {
 
     setupNavigation() {
         const navItems = document.querySelectorAll('nav li');
+        document.querySelector('nav ul').setAttribute('role', 'tablist');
+        document.querySelector('nav').setAttribute('aria-label', 'Dashboard sections');
+        const compact = window.matchMedia('(max-width: 768px)');
+        if (compact.matches) {
+            document.querySelector('.sidebar').classList.add('collapsed');
+            document.getElementById('toggle-menu').setAttribute('aria-expanded', 'false');
+        }
         navItems.forEach(item => {
+            item.setAttribute('role', 'tab');
+            item.setAttribute('tabindex', '0');
+            item.setAttribute('aria-selected', item.classList.contains('active') ? 'true' : 'false');
+            item.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    item.click();
+                }
+            });
             item.addEventListener('click', () => {
                 // Update active state
-                navItems.forEach(n => n.classList.remove('active'));
+                navItems.forEach(n => { n.classList.remove('active'); n.setAttribute('aria-selected', 'false'); });
                 item.classList.add('active');
+                item.setAttribute('aria-selected', 'true');
+                if (compact.matches) document.querySelector('.sidebar').classList.add('collapsed');
 
                 // Show target section
                 const targetId = item.getAttribute('data-target');
@@ -465,6 +483,7 @@ const app = {
     toggleMenuSidebar() {
         const sidebar = document.querySelector('.sidebar');
         sidebar.classList.toggle('collapsed');
+        document.getElementById('toggle-menu').setAttribute('aria-expanded', String(!sidebar.classList.contains('collapsed')));
     },
 
     initResizers() {
