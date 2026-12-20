@@ -7,6 +7,8 @@ if src_dir not in sys.path:
     sys.path.insert(0, src_dir)
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import JSONResponse
+from urllib.parse import urlparse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -25,6 +27,33 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Trust model: the API is bound to 127.0.0.1 and has no login, so any program already running as this
+# user can call it. What it must stop is a *web page* doing so: a hostile site posting to localhost
+# (cross-site request) or rebinding its own DNS name to 127.0.0.1. Both are rejected below.
+_LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
+
+
+def _split_host(value: str):
+    host, _, port = value.rpartition(":") if not value.endswith("]") and ":" in value else (value, "", "")
+    return host.lower(), port
+
+
+@app.middleware("http")
+async def local_only_guard(request, call_next):
+    if request.url.path.startswith("/api/"):
+        host, port = _split_host(request.headers.get("host", ""))
+        if host not in _LOCAL_HOSTS:
+            return JSONResponse({"detail": "Forbidden host"}, status_code=403)
+        origin = request.headers.get("origin")
+        if origin:
+            parsed = urlparse(origin)
+            same_origin = (parsed.hostname or "").lower() in {h.strip("[]") for h in _LOCAL_HOSTS} and \
+                str(parsed.port or "") == port
+            if not same_origin:
+                return JSONResponse({"detail": "Cross-origin request blocked"}, status_code=403)
+    return await call_next(request)
+
 
 class ConfigData(BaseModel):
     data: Dict[str, Any]
