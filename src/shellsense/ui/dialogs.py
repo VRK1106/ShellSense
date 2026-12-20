@@ -2,7 +2,7 @@ import threading
 from typing import Optional
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QFrame, QLabel, QLineEdit, QHBoxLayout, 
-    QPushButton, QApplication, QFileDialog, QComboBox
+    QPushButton, QApplication, QFileDialog, QComboBox, QCheckBox
 )
 from PyQt6.QtCore import Qt, QThread, pyqtSignal, QTimer, QEvent
 from shellsense.services.vault_service import VaultService
@@ -269,7 +269,7 @@ class RegistrationDialog(QDialog):
         self.initUI()
         
     def initUI(self):
-        self.setFixedSize(360, 240)
+        self.setFixedSize(360, 300)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         
@@ -327,10 +327,16 @@ class RegistrationDialog(QDialog):
         subtext.setWordWrap(True)
         inner_layout.addWidget(subtext)
         
+        name_label = QLabel("Full name", container)
+        name_label.setStyleSheet("font-size: 11px; color: rgba(255, 255, 255, 190);")
+        inner_layout.addWidget(name_label)
         self.name_input = QLineEdit(container)
         self.name_input.setPlaceholderText("Full Name")
         inner_layout.addWidget(self.name_input)
         
+        email_label = QLabel("Email address", container)
+        email_label.setStyleSheet("font-size: 11px; color: rgba(255, 255, 255, 190);")
+        inner_layout.addWidget(email_label)
         self.email_input = QLineEdit(container)
         self.email_input.setPlaceholderText("Email Address")
         inner_layout.addWidget(self.email_input)
@@ -479,7 +485,7 @@ class VaultItemEditDialog(QDialog):
         
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog | Qt.WindowType.WindowStaysOnTopHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setFixedSize(420, 400)
+        self.setFixedSize(420, 430)
         self.initUI()
         self.center_on_screen()
 
@@ -551,6 +557,11 @@ class VaultItemEditDialog(QDialog):
         self.pwd_input.returnPressed.connect(self.confirm_pwd_input.setFocus)
         self.confirm_pwd_input.returnPressed.connect(self.save)
         c_layout.addWidget(self.confirm_pwd_input)
+
+        show_box = QCheckBox("Show secret and passwords", container)
+        show_box.setStyleSheet("QCheckBox { color: #94a3b8; font-size: 11px; border: none; }")
+        show_box.toggled.connect(self._set_secrets_visible)
+        c_layout.addWidget(show_box)
         
         self.error_lbl = QLabel("", container)
         self.error_lbl.setStyleSheet("color: #ef4444; font-size: 11px; border: none;")
@@ -596,6 +607,11 @@ class VaultItemEditDialog(QDialog):
         c_layout.addLayout(btn_box)
         
         layout.addWidget(container)
+
+    def _set_secrets_visible(self, visible: bool):
+        mode = QLineEdit.EchoMode.Normal if visible else QLineEdit.EchoMode.Password
+        for field in (self.val_input, self.pwd_input, self.confirm_pwd_input):
+            field.setEchoMode(mode)
 
     def showEvent(self, event):
         super().showEvent(event)
