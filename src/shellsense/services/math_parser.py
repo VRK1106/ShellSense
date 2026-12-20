@@ -247,8 +247,8 @@ def evaluate_help(query: str):
         shortcuts = load_file_shortcuts()
         shortcut_keys = ", ".join(f"<code>{k}</code>" for k in shortcuts.keys()) if shortcuts else "None"
         help_html = (
-            "<div style='line-height: 1.6; font-family: \"Segoe UI\", \"Inter\", sans-serif; color: #e0e0e0; font-size: 14px;'>"
-            "<b style='color: #ffffff; font-size: 16px;'>Available Functions:</b> <span style='color: #8a94a6; font-size: 12px;'>(scroll for more)</span><br><br>"
+            "<div style='line-height: 1.6; font-family: \"Segoe UI\", \"Inter\", sans-serif; color: #e2e8f0; font-size: 14px;'>"
+            "<b style='color: #ffffff; font-size: 16px;'>Available Functions:</b> <span style='color: #94a3b8; font-size: 12px;'>(scroll for more)</span><br><br>"
             "<span style='color: #888888;'>•</span> <b>Math & Science</b>: Evaluates standard equations (e.g. <code>15% of 80</code>, <code>sqrt(144)</code>)<br>"
             "<span style='color: #888888;'>•</span> <b>Currency Exchange</b>: Converts currency rates (e.g. <code>100 usd to eur</code>)<br>"
             "<span style='color: #888888;'>•</span> <b>Timezone Conversion</b>: Translates local times (e.g. <code>10:30 am est to ist</code>)<br>"

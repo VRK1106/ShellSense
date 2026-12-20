@@ -1,11 +1,11 @@
 :root {
-    --bg-dark: #0f172a;
-    --bg-card: #1e293b;
+    --bg-dark: #0f1118;
+    --bg-card: #1a1d27;
     --text-primary: #f8fafc;
     --text-secondary: #94a3b8;
     --accent: #3b82f6;
     --accent-hover: #2563eb;
-    --border: #334155;
+    --border: rgba(255, 255, 255, 0.10);
     --success: #10b981;
     --error: #ef4444;
 }
@@ -33,7 +33,7 @@ body {
 .sidebar {
     width: 260px;
     min-width: 0;
-    background-color: rgba(30, 41, 59, 0.5);
+    background-color: rgba(255, 255, 255, 0.04);
     border-right: 1px solid var(--border);
     backdrop-filter: blur(10px);
     display: flex;
@@ -77,7 +77,7 @@ body {
 
 .logo h2 {
     font-size: 1.5rem;
-    background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+    background: linear-gradient(135deg, #93c5fd, #3b82f6);
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
 }
@@ -161,7 +161,7 @@ header {
     display: flex;
     align-items: center;
     gap: 12px;
-    background: linear-gradient(135deg, rgba(30, 41, 59, 0.7) 0%, rgba(15, 23, 42, 0.85) 100%);
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.06) 0%, rgba(18, 20, 28, 0.85) 100%);
     padding: 6px 16px;
     border-radius: 24px;
     border: 1px solid rgba(59, 130, 246, 0.35);
@@ -195,9 +195,9 @@ header {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    background: linear-gradient(180deg, #334155 0%, #1e293b 60%, #0f172a 100%);
-    border: 1px solid #475569;
-    border-bottom: 3px solid #0f172a;
+    background: linear-gradient(180deg, #2a2e3a 0%, #1a1d27 60%, #0f1118 100%);
+    border: 1px solid #3a3f4d;
+    border-bottom: 3px solid #0f1118;
     border-radius: 6px;
     padding: 4px 10px;
     color: #f8fafc;
@@ -224,7 +224,7 @@ header {
     82%, 90% {
         transform: translateY(2px);
         border-bottom-width: 1px;
-        color: #60a5fa;
+        color: #93c5fd;
         background: linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%);
         border-color: #3b82f6;
         box-shadow: 0 0 12px rgba(59, 130, 246, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.4);
@@ -306,7 +306,7 @@ nav li:focus-visible,
         bottom: 0;
         left: 0;
         z-index: 50;
-        background-color: #1e293b;
+        background-color: #1a1d27;
     }
     .resizer { display: none; }
     header { padding: 12px 16px; }
@@ -375,7 +375,7 @@ nav li:focus-visible,
 }
 
 .kv-pair input {
-    background: rgba(15, 23, 42, 0.6);
+    background: rgba(18, 20, 28, 0.6);
     border: 1px solid var(--border);
     color: var(--text-primary);
     padding: 10px 12px;
@@ -458,7 +458,7 @@ nav li:focus-visible,
 .val-input.is-encrypted {
     letter-spacing: 1px;
     color: #c4b5fd;
-    background: rgba(30, 41, 59, 0.4) !important;
+    background: rgba(255, 255, 255, 0.04) !important;
     border: 1px dashed rgba(139, 92, 246, 0.5) !important;
     cursor: not-allowed;
     user-select: all;
@@ -530,7 +530,7 @@ nav li:focus-visible,
 .modal-content input {
     width: 100%;
     padding: 12px;
-    background: rgba(15, 23, 42, 0.6);
+    background: rgba(18, 20, 28, 0.6);
     border: 1px solid var(--border);
     border-radius: 6px;
     color: white;
@@ -567,7 +567,7 @@ nav li:focus-visible,
     transform: translateY(-1px);
 }
 .palette-card {
-    background: rgba(30, 41, 59, 0.5);
+    background: rgba(255, 255, 255, 0.04);
     border: 1px solid var(--border);
     border-radius: 12px;
     padding: 24px;
@@ -576,7 +576,7 @@ nav li:focus-visible,
 .palette-bar-container {
     display: flex;
     align-items: center;
-    background: rgba(15, 23, 42, 0.85);
+    background: rgba(18, 20, 28, 0.85);
     border: 1px solid rgba(255, 255, 255, 0.18);
     border-radius: 10px;
     padding: 8px 14px;
@@ -638,7 +638,7 @@ nav li:focus-visible,
     background: var(--accent-hover);
 }
 .palette-dropdown {
-    background: rgba(15, 23, 42, 0.98);
+    background: rgba(18, 20, 28, 0.98);
     border: 1px solid rgba(59, 130, 246, 0.4);
     border-radius: 8px;
     margin-top: 8px;
@@ -670,7 +670,7 @@ nav li:focus-visible,
 .palette-feedback-panel {
     margin-top: 20px;
     padding: 16px;
-    background: rgba(15, 23, 42, 0.85);
+    background: rgba(18, 20, 28, 0.85);
     border: 1px solid rgba(59, 130, 246, 0.35);
     border-radius: 8px;
 }
@@ -707,7 +707,7 @@ nav li:focus-visible,
     margin-bottom: 16px;
 }
 .subnav-btn {
-    background: rgba(30, 41, 59, 0.6);
+    background: rgba(255, 255, 255, 0.04);
     border: 1px solid var(--border);
     color: var(--text-secondary);
     padding: 8px 16px;
@@ -734,7 +734,7 @@ nav li:focus-visible,
     width: 100%;
     border-collapse: collapse;
     font-size: 0.9rem;
-    background: rgba(15, 23, 42, 0.5);
+    background: rgba(18, 20, 28, 0.5);
     border-radius: 8px;
     overflow: hidden;
 }
@@ -744,7 +744,7 @@ nav li:focus-visible,
     text-align: left;
 }
 .records-table th {
-    background: rgba(30, 41, 59, 0.8);
+    background: rgba(255, 255, 255, 0.06);
     color: var(--text-secondary);
     font-weight: 600;
 }

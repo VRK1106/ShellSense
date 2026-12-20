@@ -893,7 +893,7 @@ class SuggestionsDropdown(QListWidget):
         
         self.setStyleSheet("""
             QListWidget {
-                background-color: rgba(15, 23, 42, 0.96);
+                background-color: rgba(18, 20, 28, 0.96);
                 border: 1px solid rgba(59, 130, 246, 0.45);
                 border-radius: 8px;
                 padding: 4px;
@@ -906,7 +906,7 @@ class SuggestionsDropdown(QListWidget):
                 padding: 7px 12px;
                 border-radius: 6px;
                 margin: 1px 0px;
-                color: #cbd5e1;
+                color: #e2e8f0;
             }
             QListWidget::item:hover, QListWidget::item:selected {
                 background-color: rgba(59, 130, 246, 0.28);
@@ -1130,7 +1130,7 @@ class ViewerTabWidget(QFrame):
             }
             QHeaderView::section {
                 background-color: rgba(255, 255, 255, 0.03);
-                color: #8a94a6;
+                color: #94a3b8;
                 padding: 6px 10px;
                 border: none;
                 border-bottom: 1px solid rgba(255, 255, 255, 0.08);
@@ -1208,7 +1208,7 @@ class ViewerTabWidget(QFrame):
                 background-color: rgba(255, 255, 255, 0.04);
                 border: 1px solid rgba(255, 255, 255, 0.08);
                 border-radius: 7px;
-                color: #cbd5e1;
+                color: #e2e8f0;
                 font-size: 12px;
                 font-weight: 500;
                 padding: 5px 12px;
@@ -1227,7 +1227,7 @@ class ViewerTabWidget(QFrame):
                 background-color: rgba(255, 255, 255, 0.04);
                 border: 1px solid rgba(255, 255, 255, 0.08);
                 border-radius: 7px;
-                color: #cbd5e1;
+                color: #e2e8f0;
                 font-size: 12px;
                 font-weight: 500;
                 padding: 5px 12px;
@@ -1304,7 +1304,7 @@ class ViewerTabWidget(QFrame):
 
         # 3. Bottom Hints Bar
         self.hint_label = QLabel("💡 Double-click to unlock/open • Right-click or use toolbar to edit/delete", self)
-        self.hint_label.setStyleSheet("color: #8a94a6; font-size: 11px; padding: 2px 4px; border: none;")
+        self.hint_label.setStyleSheet("color: #94a3b8; font-size: 11px; padding: 2px 4px; border: none;")
         main_layout.addWidget(self.hint_label)
 
         # Connect currentChanged signal after all UI child widgets are created
@@ -1336,7 +1336,7 @@ class ViewerTabWidget(QFrame):
 
         # Section 1: System Integration
         sec1_title = QLabel("SYSTEM & LAUNCHER", panel)
-        sec1_title.setStyleSheet("color: #60a5fa; font-size: 11px; font-weight: bold; letter-spacing: 0.5px;")
+        sec1_title.setStyleSheet("color: #93c5fd; font-size: 11px; font-weight: bold; letter-spacing: 0.5px;")
         panel_layout.addWidget(sec1_title)
 
         self.startup_checkbox = QCheckBox("Launch ShellSense automatically at Windows startup", panel)
@@ -1364,7 +1364,7 @@ class ViewerTabWidget(QFrame):
 
         # Section 2: Terminal Shell
         sec2_title = QLabel("DEFAULT COMMAND SHELL", panel)
-        sec2_title.setStyleSheet("color: #60a5fa; font-size: 11px; font-weight: bold; letter-spacing: 0.5px;")
+        sec2_title.setStyleSheet("color: #93c5fd; font-size: 11px; font-weight: bold; letter-spacing: 0.5px;")
         panel_layout.addWidget(sec2_title)
 
         shell_row = QHBoxLayout()
@@ -1396,7 +1396,7 @@ class ViewerTabWidget(QFrame):
                 min-width: 220px;
             }
             QComboBox QAbstractItemView {
-                background: #1e293b;
+                background: #1a1d27;
                 color: #ffffff;
                 selection-background-color: #2563eb;
             }
@@ -1407,7 +1407,7 @@ class ViewerTabWidget(QFrame):
 
         # Section 3: Backup & Restore
         sec3_title = QLabel("DATA BACKUP & PORTABILITY", panel)
-        sec3_title.setStyleSheet("color: #60a5fa; font-size: 11px; font-weight: bold; letter-spacing: 0.5px;")
+        sec3_title.setStyleSheet("color: #93c5fd; font-size: 11px; font-weight: bold; letter-spacing: 0.5px;")
         panel_layout.addWidget(sec3_title)
 
         desc = QLabel("Export all commands, file shortcuts, and encrypted vault records into a portable backup JSON, or restore on a new machine.", panel)
@@ -1675,7 +1675,7 @@ class ViewerTabWidget(QFrame):
 
                 item_date = QTableWidgetItem(updated_at)
                 item_date.setData(Qt.ItemDataRole.UserRole, {"key_name": key_name, "encrypted_value": enc_val})
-                item_date.setForeground(QColor("#8a94a6"))
+                item_date.setForeground(QColor("#94a3b8"))
 
                 self.vault_table.setItem(row_idx, 0, item_key)
                 self.vault_table.setItem(row_idx, 1, item_status)
@@ -1709,7 +1709,7 @@ class ViewerTabWidget(QFrame):
 
                 item_date = QTableWidgetItem(updated_at)
                 item_date.setData(Qt.ItemDataRole.UserRole, {"shortcut_name": sc_name, "file_path": file_path})
-                item_date.setForeground(QColor("#8a94a6"))
+                item_date.setForeground(QColor("#94a3b8"))
 
                 self.shortcuts_table.setItem(row_idx, 0, item_name)
                 self.shortcuts_table.setItem(row_idx, 1, item_path)
@@ -1743,7 +1743,7 @@ class ViewerTabWidget(QFrame):
 
                 item_date = QTableWidgetItem(updated_at)
                 item_date.setData(Qt.ItemDataRole.UserRole, {"command_name": cmd_name, "command_string": cmd_str})
-                item_date.setForeground(QColor("#8a94a6"))
+                item_date.setForeground(QColor("#94a3b8"))
 
                 self.commands_table.setItem(row_idx, 0, item_name)
                 self.commands_table.setItem(row_idx, 1, item_cmd)
@@ -1757,7 +1757,7 @@ class ViewerTabWidget(QFrame):
         item = QTableWidgetItem(f"ℹ️  {message}")
         item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
         item.setFlags(Qt.ItemFlag.NoItemFlags)
-        item.setForeground(QColor("#8a94a6"))
+        item.setForeground(QColor("#94a3b8"))
         table.setSpan(0, 0, 1, table.columnCount())
         table.setItem(0, 0, item)
 
@@ -2075,7 +2075,7 @@ class ViewerTabWidget(QFrame):
     def _menu_stylesheet(self) -> str:
         return """
             QMenu {
-                background-color: rgba(20, 24, 33, 0.98);
+                background-color: rgba(18, 20, 28, 0.98);
                 border: 1px solid rgba(255, 255, 255, 0.12);
                 border-radius: 8px;
                 padding: 4px;

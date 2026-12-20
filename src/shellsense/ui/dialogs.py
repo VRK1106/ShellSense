@@ -53,7 +53,7 @@ class VaultPasswordDialog(QDialog):
         frame_layout.setSpacing(10)
 
         title_lbl = QLabel(f"🔒 <b>Protected Snippet:</b> {self.key_name}", frame)
-        title_lbl.setStyleSheet("color: #60a5fa; font-size: 14px; border: none;")
+        title_lbl.setStyleSheet("color: #93c5fd; font-size: 14px; border: none;")
         frame_layout.addWidget(title_lbl)
 
         self.pass_input = QLineEdit(frame)
@@ -61,7 +61,7 @@ class VaultPasswordDialog(QDialog):
         self.pass_input.setEchoMode(QLineEdit.EchoMode.Password)
         self.pass_input.setStyleSheet("""
             QLineEdit {
-                background: #1e293b;
+                background: #1a1d27;
                 color: #ffffff;
                 border: 1px solid #475569;
                 border-radius: 6px;
@@ -187,7 +187,7 @@ class DestructiveConfirmDialog(QDialog):
         desc.setTextFormat(Qt.TextFormat.RichText)
         desc.setText(f"Are you sure you want to execute:<br><b style='color: #f8fafc; font-size: 14px;'>{self.action_desc}</b>?")
         desc.setWordWrap(True)
-        desc.setStyleSheet("color: #cbd5e1; font-size: 13px; border: none; line-height: 1.4;")
+        desc.setStyleSheet("color: #e2e8f0; font-size: 13px; border: none; line-height: 1.4;")
         frame_layout.addWidget(desc)
 
         btn_box = QHBoxLayout()
@@ -320,7 +320,7 @@ class RegistrationDialog(QDialog):
         inner_layout.setSpacing(10)
         
         header = QLabel("ShellSense Setup", container)
-        header.setStyleSheet("font-size: 16px; font-weight: bold; color: #007aff;")
+        header.setStyleSheet("font-size: 16px; font-weight: bold; color: #3b82f6;")
         inner_layout.addWidget(header)
         
         subtext = QLabel("Please enter your details to personalize your experience.", container)
@@ -343,7 +343,7 @@ class RegistrationDialog(QDialog):
         inner_layout.addWidget(self.email_input)
         
         self.error_label = QLabel("", container)
-        self.error_label.setStyleSheet("color: #ff5252; font-size: 11px; font-weight: 500;")
+        self.error_label.setStyleSheet("color: #ef4444; font-size: 11px; font-weight: 500;")
         self.error_label.setVisible(False)
         inner_layout.addWidget(self.error_label)
         
@@ -428,7 +428,7 @@ class ConfirmDeleteDialog(QDialog):
         
         msg = QLabel(f"Are you sure you want to delete <b>{self.item_name}</b>? This action cannot be undone.", container)
         msg.setWordWrap(True)
-        msg.setStyleSheet("color: #cbd5e1; font-size: 12px; border: none;")
+        msg.setStyleSheet("color: #e2e8f0; font-size: 12px; border: none;")
         c_layout.addWidget(msg)
         
         btn_box = QHBoxLayout()
@@ -511,7 +511,7 @@ class VaultItemEditDialog(QDialog):
                 border: none;
             }
             QLineEdit {
-                background: #1e293b;
+                background: #1a1d27;
                 color: #ffffff;
                 border: 1px solid #475569;
                 border-radius: 6px;
@@ -528,7 +528,7 @@ class VaultItemEditDialog(QDialog):
         
         title_text = "🔒 Edit Credential" if self.is_edit else "🔒 Add New Vault Credential"
         title = QLabel(title_text, container)
-        title.setStyleSheet("color: #60a5fa; font-size: 15px; font-weight: bold; border: none;")
+        title.setStyleSheet("color: #93c5fd; font-size: 15px; font-weight: bold; border: none;")
         c_layout.addWidget(title)
         
         c_layout.addWidget(QLabel("CREDENTIAL / KEY NAME", container))
@@ -703,7 +703,7 @@ class ShortcutItemEditDialog(QDialog):
                 border: none;
             }
             QLineEdit {
-                background: #1e293b;
+                background: #1a1d27;
                 color: #ffffff;
                 border: 1px solid #475569;
                 border-radius: 6px;
@@ -720,7 +720,7 @@ class ShortcutItemEditDialog(QDialog):
         
         title_text = "📁 Edit File Shortcut" if self.is_edit else "📁 Add New File Shortcut"
         title = QLabel(title_text, container)
-        title.setStyleSheet("color: #60a5fa; font-size: 15px; font-weight: bold; border: none;")
+        title.setStyleSheet("color: #93c5fd; font-size: 15px; font-weight: bold; border: none;")
         c_layout.addWidget(title)
         
         c_layout.addWidget(QLabel("SHORTCUT ALIAS", container))
@@ -909,7 +909,7 @@ class CommandItemEditDialog(QDialog):
                 border: none;
             }
             QLineEdit {
-                background: #1e293b;
+                background: #1a1d27;
                 color: #ffffff;
                 border: 1px solid #475569;
                 border-radius: 6px;
@@ -928,12 +928,12 @@ class CommandItemEditDialog(QDialog):
         # 1. Header
         title_text = "⚡ Edit Terminal Command" if is_edit else "⚡ Add New Terminal Command"
         title = QLabel(title_text, container)
-        title.setStyleSheet("color: #60a5fa; font-size: 15px; font-weight: bold; border: none;")
+        title.setStyleSheet("color: #93c5fd; font-size: 15px; font-weight: bold; border: none;")
         c_layout.addWidget(title)
         
         sub_title = QLabel("Type a command alias or natural language intent — ShellSense AI auto-generates the exact syntax.", container)
         sub_title.setWordWrap(True)
-        sub_title.setStyleSheet("color: #8a94a6; font-size: 11px; font-weight: normal; border: none;")
+        sub_title.setStyleSheet("color: #94a3b8; font-size: 11px; font-weight: normal; border: none;")
         c_layout.addWidget(sub_title)
         
         # 2. Command Name / Intent Field with Auto-Generate Button
@@ -994,7 +994,7 @@ class CommandItemEditDialog(QDialog):
         self.preview_code_lbl = QLabel("Type a command above to see AI-generated syntax...", self.preview_card)
         self.preview_code_lbl.setWordWrap(True)
         self.preview_code_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.preview_code_lbl.setStyleSheet("color: #f1f5f9; font-family: 'Consolas', 'Cascadia Code', monospace; font-size: 12px; background: rgba(15, 23, 42, 0.6); padding: 6px 8px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, 0.05);")
+        self.preview_code_lbl.setStyleSheet("color: #f1f5f9; font-family: 'Consolas', 'Cascadia Code', monospace; font-size: 12px; background: rgba(18, 20, 28, 0.6); padding: 6px 8px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, 0.05);")
         preview_layout.addWidget(self.preview_code_lbl)
         
         p_actions = QHBoxLayout()

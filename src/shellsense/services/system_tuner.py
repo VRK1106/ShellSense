@@ -233,7 +233,7 @@ def evaluate_system_tuner(query: str, execute: bool = False):
         
         # Format HTML list
         html = (
-            "<div style='line-height: 1.6; font-family: \"Segoe UI\", \"Inter\", sans-serif; color: #e0e0e0; font-size: 14px;'>"
+            "<div style='line-height: 1.6; font-family: \"Segoe UI\", \"Inter\", sans-serif; color: #e2e8f0; font-size: 14px;'>"
             "<b style='color: #ffffff; font-size: 16px;'>Active Windows Startup Applications:</b><br><br>"
         )
         for a in apps:

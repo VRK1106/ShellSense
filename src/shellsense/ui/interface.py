@@ -299,7 +299,7 @@ class ShellSenseUI(QWidget):
             if not math.isfinite(val) or val <= 0:
                 raise ValueError("Must be positive")
         except ValueError:
-            self.timer_val_input.setStyleSheet("QLineEdit { border: 1px solid #ff5252; color: #ff5252; background-color: rgba(255, 255, 255, 15); border-radius: 6px; padding: 6px; }")
+            self.timer_val_input.setStyleSheet("QLineEdit { border: 1px solid #ef4444; color: #ef4444; background-color: rgba(255, 255, 255, 15); border-radius: 6px; padding: 6px; }")
             return
             
         self.timer_val_input.setStyleSheet("") # reset
@@ -488,7 +488,7 @@ class ShellSenseUI(QWidget):
                 valid = bool(re.fullmatch(r'-?[0-9]+', val_str))
                 
             if not valid:
-                self.conv_val_input.setStyleSheet("QLineEdit { border: 1px solid #ff5252; color: #ff5252; background-color: rgba(255, 255, 255, 15); border-radius: 6px; padding: 6px; }")
+                self.conv_val_input.setStyleSheet("QLineEdit { border: 1px solid #ef4444; color: #ef4444; background-color: rgba(255, 255, 255, 15); border-radius: 6px; padding: 6px; }")
                 return
             val = val_str
         else:
@@ -506,7 +506,7 @@ class ShellSenseUI(QWidget):
                     if val.is_integer():
                         val = int(val)
                 except ValueError:
-                    self.conv_val_input.setStyleSheet("QLineEdit { border: 1px solid #ff5252; color: #ff5252; background-color: rgba(255, 255, 255, 15); border-radius: 6px; padding: 6px; }")
+                    self.conv_val_input.setStyleSheet("QLineEdit { border: 1px solid #ef4444; color: #ef4444; background-color: rgba(255, 255, 255, 15); border-radius: 6px; padding: 6px; }")
                     return
                 
         self.conv_val_input.setStyleSheet("") # reset
@@ -532,7 +532,7 @@ class ShellSenseUI(QWidget):
         if success:
             res_str = f"Result: {result}"
         else:
-            res_str = f"<span style='color: #ff5252;'>Error:</span> Conversion failed"
+            res_str = f"<span style='color: #ef4444;'>Error:</span> Conversion failed"
             
         # Hide conversion widget and show result label
         self.conversion_widget.setVisible(False)
@@ -593,7 +593,7 @@ class ShellSenseUI(QWidget):
         if success:
             res_str = result
         else:
-            res_str = f"<span style='color: #ff5252;'>Error:</span> Translation failed"
+            res_str = f"<span style='color: #ef4444;'>Error:</span> Translation failed"
             
         self.translation_widget.setVisible(False)
         self.search_bar.clear()
@@ -643,7 +643,7 @@ class ShellSenseUI(QWidget):
             if not math.isfinite(val) or val <= 0:
                 raise ValueError("Must be positive")
         except ValueError:
-            self.snooze_custom_val.setStyleSheet("QLineEdit { border: 1px solid #ff5252; color: #ff5252; background-color: rgba(255, 255, 255, 15); border-radius: 6px; padding: 4px; }")
+            self.snooze_custom_val.setStyleSheet("QLineEdit { border: 1px solid #ef4444; color: #ef4444; background-color: rgba(255, 255, 255, 15); border-radius: 6px; padding: 4px; }")
             return
         self.snooze_timer(val)
 
@@ -655,7 +655,7 @@ class ShellSenseUI(QWidget):
         q_echo = (getattr(self, "last_query", "") or "").strip()
         if q_echo and text != "Thinking..." and len(q_echo) <= 80:
             import html as _html
-            echo = f"<span style='color: #8a94a6; font-size: 12px;'>{_html.escape(q_echo)}</span><br>"
+            echo = f"<span style='color: #94a3b8; font-size: 12px;'>{_html.escape(q_echo)}</span><br>"
         self.result_label.setText(echo + text)
         self.result_label.setVisible(True)
         if hasattr(self, 'divider'):
@@ -766,7 +766,7 @@ class ShellSenseUI(QWidget):
                     self.show_result_message(f"⚡ Executed: <code>{cmd}</code>", show_actions=True, auto_hide=False)
                 except Exception as e:
                     logger.error(f"Error executing collected command '{cmd}': {e}")
-                    self.show_result_message(f"<span style='color: #ff5252;'>Execution Error:</span> {e}", show_actions=True, auto_hide=False)
+                    self.show_result_message(f"<span style='color: #ef4444;'>Execution Error:</span> {e}", show_actions=True, auto_hide=False)
         elif cmd_type == "password":
             self.show_result_message(f"🔒 Password securely saved in SQLite Vault: <b>{payload.get('key')}</b>", show_actions=False, auto_hide=True)
             if hasattr(self, 'viewer_tabs'):
@@ -855,7 +855,7 @@ class ShellSenseUI(QWidget):
 
     def submit_feedback(self):
         if not getattr(self, 'selected_rating', None):
-            self.feedback_status_label.setText("<span style='color: #ff5252;'>Please select a rating (1-5) before submitting.</span>")
+            self.feedback_status_label.setText("<span style='color: #ef4444;'>Please select a rating (1-5) before submitting.</span>")
             self.feedback_status_label.setVisible(True)
             return
 
@@ -873,7 +873,7 @@ class ShellSenseUI(QWidget):
         }
         
         self.feedback_status_label.setText("Submitting feedback...")
-        self.feedback_status_label.setStyleSheet("QLabel { color: #007aff; }")
+        self.feedback_status_label.setStyleSheet("QLabel { color: #3b82f6; }")
         self.feedback_status_label.setVisible(True)
         
         # Submit in background thread
@@ -1295,7 +1295,7 @@ class ShellSenseUI(QWidget):
         self.hint_label = QLabel(self.container)
         self.hint_label.setFixedHeight(20)
         self.hint_label.setStyleSheet(
-            "QLabel { background: transparent; border: none; color: #8a94a6; font-size: 12px;"
+            "QLabel { background: transparent; border: none; color: #94a3b8; font-size: 12px;"
             " padding: 0px 14px; font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; }")
         container_layout.addWidget(self.hint_label)
         self._refresh_hint()
@@ -1323,7 +1323,7 @@ class ShellSenseUI(QWidget):
             QLabel {
                 background: transparent;
                 border: none;
-                color: #e0e0e0;
+                color: #e2e8f0;
                 font-size: 15px;
                 padding: 6px 16px;
                 font-family: 'Segoe UI', 'Inter', sans-serif;
@@ -1367,7 +1367,7 @@ class ShellSenseUI(QWidget):
             QPushButton#SecondaryAction {
                 background-color: transparent;
                 border-color: transparent;
-                color: #8a94a6;
+                color: #94a3b8;
                 min-width: 60px;
             }
             QPushButton#SecondaryAction:hover {
@@ -2183,7 +2183,7 @@ class ShellSenseUI(QWidget):
                     preview = f"<span style='color: #94a3b8;'>{escape(result)}</span>"
                 else:
                     preview = (f"<b>{escape(result)}</b> "
-                               "<span style='color: #8a94a6; font-size: 12px;'>Enter to copy</span>")
+                               "<span style='color: #94a3b8; font-size: 12px;'>Enter to copy</span>")
         if preview:
             self.result_label.setText(preview)
             self.result_label.setVisible(True)
@@ -2320,7 +2320,7 @@ class ShellSenseUI(QWidget):
                 subprocess.Popen(["shutdown", "/a"], shell=False)
                 self.show_result_message("Scheduled shutdown cancelled successfully!", show_actions=True, auto_hide=False)
             except Exception as e:
-                self.show_result_message(f"<span style='color: #ff5252;'>Error:</span> Failed to cancel shutdown: {e}", show_actions=True, auto_hide=False)
+                self.show_result_message(f"<span style='color: #ef4444;'>Error:</span> Failed to cancel shutdown: {e}", show_actions=True, auto_hide=False)
             return
         
         self.last_query = user_text
@@ -2473,7 +2473,7 @@ class ShellSenseUI(QWidget):
                     copy_file_to_clipboard(filepath)
                     msg = f"Copied file '{key}' to clipboard!"
                 except Exception as e:
-                    msg = f"<span style='color: #ff5252;'>Error copying file: {e}</span>"
+                    msg = f"<span style='color: #ef4444;'>Error copying file: {e}</span>"
                 self.show_result_message(msg, show_actions=True, auto_hide=False)
                 return
 
@@ -2492,12 +2492,12 @@ class ShellSenseUI(QWidget):
                     os.startfile(filepath)
                     msg = f"Opened file '{key}' successfully!"
                 except Exception as e:
-                    msg = f"<span style='color: #ff5252;'>Error opening file: {e}</span>"
+                    msg = f"<span style='color: #ef4444;'>Error opening file: {e}</span>"
                 self.show_result_message(msg, show_actions=True, auto_hide=False)
                 return
                 
             if result.startswith("Error:"):
-                msg = f"<span style='color: #ff5252;'>{result}</span>"
+                msg = f"<span style='color: #ef4444;'>{result}</span>"
             else:
                 if result.lstrip().startswith("<"):
                     # Rich-text info message (e.g. "Multiple items match"): show it, never copy markup.
@@ -2592,7 +2592,7 @@ class ShellSenseUI(QWidget):
         # Use the hardened executor service
         success = CommandExecutor.execute(intent, user_text)
         if not success:
-            self.show_result_message("<span style='color: #ff5252;'>Error:</span> Command failed to execute", show_actions=True, auto_hide=False)
+            self.show_result_message("<span style='color: #ef4444;'>Error:</span> Command failed to execute", show_actions=True, auto_hide=False)
             return
         
         self.search_bar.blockSignals(True)
