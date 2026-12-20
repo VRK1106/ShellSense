@@ -108,6 +108,10 @@ class ShellSenseUI(QWidget):
                            (hasattr(self, 'conversion_widget') and self.conversion_widget.isVisible()) or
                            (hasattr(self, 'feedback_panel') and self.feedback_panel.isVisible()))
             self.divider.setVisible(has_results)
+            # An example prompt beside an answer, panel or the records hub is stale noise.
+            self._results_visible = has_results
+            if hasattr(self, 'search_bar'):
+                self.search_bar.setPlaceholderText("" if has_results else getattr(self, 'current_suggestion', "") or TokenizedBar.DEFAULT_PLACEHOLDER)
             if hasattr(self, 'hint_label'):
                 self.hint_label.setVisible(not has_results and not getattr(self, '_preview_visible', False)
                                            and not (hasattr(self, 'translation_widget') and self.translation_widget.isVisible()))
@@ -1967,7 +1971,7 @@ class ShellSenseUI(QWidget):
         rating_row = QHBoxLayout()
         rating_row.setSpacing(6)
         
-        rate_title = QLabel("Rate this result:", self.feedback_panel)
+        rate_title = QLabel("Rate this result (1 poor, 5 great):", self.feedback_panel)
         rate_title.setStyleSheet("font-weight: 500; color: #ffffff;")
         rating_row.addWidget(rate_title)
         rating_row.addStretch()
@@ -2651,7 +2655,8 @@ class ShellSenseUI(QWidget):
             self.suggestion_index = (self.suggestion_index + 1) % len(self.suggestion_pool)
             self.typing_index = 0
             # Shown whole at once: a typing animation delays reading the example and distracts.
-            self.search_bar.setPlaceholderText(self.current_suggestion)
+            if not getattr(self, '_results_visible', False):
+                self.search_bar.setPlaceholderText(self.current_suggestion)
 
     def type_next_char(self):
         if self.typing_index < len(self.current_suggestion):
