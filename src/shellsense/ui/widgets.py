@@ -1122,7 +1122,7 @@ class ViewerTabWidget(QFrame):
             }
             QHeaderView::section {
                 background-color: rgba(255, 255, 255, 0.03);
-                color: #64748b;
+                color: #8a94a6;
                 padding: 6px 10px;
                 border: none;
                 border-bottom: 1px solid rgba(255, 255, 255, 0.08);
@@ -1286,7 +1286,7 @@ class ViewerTabWidget(QFrame):
 
         # 3. Bottom Hints Bar
         self.hint_label = QLabel("💡 Double-click to unlock/open • Right-click or use toolbar to edit/delete", self)
-        self.hint_label.setStyleSheet("color: #64748b; font-size: 11px; padding: 2px 4px; border: none;")
+        self.hint_label.setStyleSheet("color: #8a94a6; font-size: 11px; padding: 2px 4px; border: none;")
         main_layout.addWidget(self.hint_label)
 
         # Connect currentChanged signal after all UI child widgets are created
@@ -1657,7 +1657,7 @@ class ViewerTabWidget(QFrame):
 
                 item_date = QTableWidgetItem(updated_at)
                 item_date.setData(Qt.ItemDataRole.UserRole, {"key_name": key_name, "encrypted_value": enc_val})
-                item_date.setForeground(QColor("#64748b"))
+                item_date.setForeground(QColor("#8a94a6"))
 
                 self.vault_table.setItem(row_idx, 0, item_key)
                 self.vault_table.setItem(row_idx, 1, item_status)
@@ -1691,7 +1691,7 @@ class ViewerTabWidget(QFrame):
 
                 item_date = QTableWidgetItem(updated_at)
                 item_date.setData(Qt.ItemDataRole.UserRole, {"shortcut_name": sc_name, "file_path": file_path})
-                item_date.setForeground(QColor("#64748b"))
+                item_date.setForeground(QColor("#8a94a6"))
 
                 self.shortcuts_table.setItem(row_idx, 0, item_name)
                 self.shortcuts_table.setItem(row_idx, 1, item_path)
@@ -1725,7 +1725,7 @@ class ViewerTabWidget(QFrame):
 
                 item_date = QTableWidgetItem(updated_at)
                 item_date.setData(Qt.ItemDataRole.UserRole, {"command_name": cmd_name, "command_string": cmd_str})
-                item_date.setForeground(QColor("#64748b"))
+                item_date.setForeground(QColor("#8a94a6"))
 
                 self.commands_table.setItem(row_idx, 0, item_name)
                 self.commands_table.setItem(row_idx, 1, item_cmd)
@@ -1739,7 +1739,7 @@ class ViewerTabWidget(QFrame):
         item = QTableWidgetItem(f"ℹ️  {message}")
         item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
         item.setFlags(Qt.ItemFlag.NoItemFlags)
-        item.setForeground(QColor("#64748b"))
+        item.setForeground(QColor("#8a94a6"))
         table.setSpan(0, 0, 1, table.columnCount())
         table.setItem(0, 0, item)
 

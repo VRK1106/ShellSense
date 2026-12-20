@@ -627,7 +627,7 @@ class ShellSenseUI(QWidget):
         q_echo = (getattr(self, "last_query", "") or "").strip()
         if q_echo and text != "Thinking..." and len(q_echo) <= 80:
             import html as _html
-            echo = f"<span style='color: #64748b; font-size: 12px;'>{_html.escape(q_echo)}</span><br>"
+            echo = f"<span style='color: #8a94a6; font-size: 12px;'>{_html.escape(q_echo)}</span><br>"
         self.result_label.setText(echo + text)
         self.result_label.setVisible(True)
         if hasattr(self, 'divider'):
@@ -1260,6 +1260,8 @@ class ShellSenseUI(QWidget):
         self.search_bar.command_collected.connect(self._on_command_bar_collected)
         self.search_bar.intent_selected.connect(self._on_intent_selected)
         self.search_bar.installEventFilter(self)
+        self.search_bar.input_field.setAccessibleName("Command input")
+        self.search_bar.input_field.setAccessibleDescription("Type a calculation, conversion, timer or app to open, then press Enter")
         container_layout.addWidget(self.search_bar)
 
         # One-line hint under the bar: recent queries when empty, key help while typing.
@@ -1295,12 +1297,13 @@ class ShellSenseUI(QWidget):
                 background: transparent;
                 border: none;
                 color: #e0e0e0;
-                font-size: 14px;
+                font-size: 15px;
                 padding: 6px 16px;
                 font-family: 'Segoe UI', 'Inter', sans-serif;
             }
         """)
         container_layout.addWidget(self.result_label)
+        self.result_label.setAccessibleName("Result")
         
         # 5b. Result Actions Widget
         self.result_actions_widget = QFrame(self.container)
@@ -2138,7 +2141,7 @@ class ShellSenseUI(QWidget):
                     preview = f"<span style='color: #94a3b8;'>{escape(result)}</span>"
                 else:
                     preview = (f"<b>{escape(result)}</b> "
-                               "<span style='color: #64748b; font-size: 12px;'>Enter to copy</span>")
+                               "<span style='color: #8a94a6; font-size: 12px;'>Enter to copy</span>")
         if preview:
             self.result_label.setText(preview)
             self.result_label.setVisible(True)

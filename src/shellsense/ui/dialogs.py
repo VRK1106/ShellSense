@@ -916,7 +916,7 @@ class CommandItemEditDialog(QDialog):
         
         sub_title = QLabel("Type a command alias or natural language intent — ShellSense AI auto-generates the exact syntax.", container)
         sub_title.setWordWrap(True)
-        sub_title.setStyleSheet("color: #64748b; font-size: 11px; font-weight: normal; border: none;")
+        sub_title.setStyleSheet("color: #8a94a6; font-size: 11px; font-weight: normal; border: none;")
         c_layout.addWidget(sub_title)
         
         # 2. Command Name / Intent Field with Auto-Generate Button
