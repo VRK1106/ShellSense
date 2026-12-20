@@ -1171,7 +1171,7 @@ class ShellSenseUI(QWidget):
         show_action = QAction("Show ShellSense (Ctrl+Shift+Space)", self)
         show_action.triggered.connect(self.toggle_visibility)
         
-        hub_action = QAction("Open ShellSense Hub (Records & Settings)", self)
+        hub_action = QAction("Open Records", self)
         hub_action.triggered.connect(self.open_storage_viewer)
 
         repair_action = QAction("Repair Hotkey", self)
@@ -1188,7 +1188,7 @@ class ShellSenseUI(QWidget):
         
         self.tray_icon.setContextMenu(self.tray_menu)
         self.tray_icon.show()
-        self.tray_icon.setToolTip("ShellSense is active")
+        self.tray_icon.setToolTip("ShellSense: Ctrl+Shift+Space")
         self.tray_icon.activated.connect(self.on_tray_activated)
 
     def open_storage_viewer(self):

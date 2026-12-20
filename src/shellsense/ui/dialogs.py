@@ -194,6 +194,7 @@ class DestructiveConfirmDialog(QDialog):
         btn_box.setSpacing(10)
 
         self.cancel_btn = QPushButton("Cancel (Esc)", frame)
+        self.cancel_btn.setMinimumWidth(120)
         self.cancel_btn.setStyleSheet("""
             QPushButton {
                 background: #334155;
