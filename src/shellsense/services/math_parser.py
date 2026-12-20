@@ -399,8 +399,8 @@ def evaluate_snippets(query: str):
     if len(top_ties) == 1:
         return _format_snippet_result(top_ties[0][1], top_ties[0][2])
 
-    items_html = ''.join([f"<br>• <b>{t[1]}</b>" for t in top_ties[:5]])
-    msg = f"<span style='color: #60a5fa;'>Multiple items match <b>'{clean_q}'</b>:</span>{items_html}<br><span style='color: #94a3b8; font-size: 11px;'>Please specify the exact name to unlock.</span>"
+    items_html = ''.join([f"<br>{n}. <b>{t[1]}</b>" for n, t in enumerate(top_ties[:5], 1)])
+    msg = f"<span style='color: #60a5fa;'>Multiple items match <b>'{clean_q}'</b>:</span>{items_html}<br><span style='color: #94a3b8; font-size: 11px;'>Press a number to choose, or type the exact name.</span>"
     return True, msg
 
 def evaluate_math(query: str, execute: bool = False):

@@ -640,16 +640,18 @@ class ShellSenseUI(QWidget):
         # Store output for feedback (strip HTML tags)
         import re
         self.last_output = re.sub(r'<[^>]*>', '', text).strip()
+        # Numbered multi-match lists: pressing 1-9 on the empty bar picks that item.
+        self._choices = re.findall(r"\d\. <b>(.*?)</b>", text) if "Multiple items match" in text else []
         
         if hasattr(self, 'feedback_panel'):
             self.feedback_panel.setVisible(False)
             
         if hasattr(self, 'result_actions_widget'):
             self.result_actions_widget.setVisible(show_actions)
-        if show_actions:
-            self.setFixedSize(620, 220)
-        else:
-            self.setFixedSize(620, 160)
+        # Size to content: one line of text is about 22 px.
+        lines = (echo + text).count("<br>") + 1
+        height = (178 if show_actions else 120) + 22 * lines
+        self.setFixedSize(620, max(206 if show_actions else 150, min(height, 400)))
         self.center_on_screen()
         if hasattr(self, 'search_bar'):
             self.search_bar.blockSignals(True)
@@ -939,6 +941,7 @@ class ShellSenseUI(QWidget):
         self.hide_and_clear()
 
     def hide_and_clear(self):
+        self._choices = []
         if hasattr(self, 'placeholder_timer'):
             self.placeholder_timer.stop()
         if hasattr(self, 'typing_timer'):
@@ -1341,6 +1344,15 @@ class ShellSenseUI(QWidget):
                 border: 1px solid rgba(59, 130, 246, 0.5);
                 outline: none;
             }
+            QPushButton#SecondaryAction {
+                background-color: transparent;
+                border-color: transparent;
+                color: #8a94a6;
+                min-width: 60px;
+            }
+            QPushButton#SecondaryAction:hover {
+                color: #e2e8f0;
+            }
         """)
         
         result_actions_layout = QHBoxLayout(self.result_actions_widget)
@@ -1350,10 +1362,12 @@ class ShellSenseUI(QWidget):
         result_actions_layout.addStretch()
         
         self.result_records_btn = QPushButton("Records 📋", self.result_actions_widget)
+        self.result_records_btn.setObjectName("SecondaryAction")
         self.result_records_btn.clicked.connect(self.toggle_records_panel)
         result_actions_layout.addWidget(self.result_records_btn)
 
         self.result_feedback_btn = QPushButton("Feedback 💬", self.result_actions_widget)
+        self.result_feedback_btn.setObjectName("SecondaryAction")
         self.result_feedback_btn.clicked.connect(self.toggle_feedback_panel)
         result_actions_layout.addWidget(self.result_feedback_btn)
         
@@ -2679,6 +2693,14 @@ class ShellSenseUI(QWidget):
                     placeholder = self.search_bar.placeholderText()
                     if placeholder and placeholder != TokenizedBar.DEFAULT_PLACEHOLDER:
                         self.search_bar.setText(placeholder)
+                    return True
+            choices = getattr(self, '_choices', [])
+            if choices and self.search_bar.text() == "" and Qt.Key.Key_1 <= event.key() <= Qt.Key.Key_9:
+                index = event.key() - Qt.Key.Key_1
+                if index < len(choices):
+                    self.search_bar.setText(choices[index])
+                    self._choices = []
+                    self.process_command()
                     return True
             if event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down):
                 # Shell-style history recall; only when the bar is empty or already browsing history.
