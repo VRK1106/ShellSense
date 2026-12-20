@@ -105,11 +105,6 @@ class ShellSenseUI(QWidget):
                 self.result_actions_widget.setVisible(self.result_label.isVisible() and not getattr(self, '_preview_visible', False))
 
     def showEvent(self, event):
-        if hasattr(self, 'fade_animation'):
-            self.fade_animation.stop()
-            self.fade_animation.setStartValue(0.85)
-            self.fade_animation.setEndValue(1.0)
-            self.fade_animation.start()
         super().showEvent(event)
         if hasattr(self, 'search_bar'):
             self.search_bar.setFocus()
@@ -2031,13 +2026,7 @@ class ShellSenseUI(QWidget):
 
         container_layout.addWidget(self.feedback_panel)
 
-        # 6. Animation & Opacity Setup
-        self.opacity_effect = QGraphicsOpacityEffect(self)
-        self.setGraphicsEffect(self.opacity_effect)
-        
-        self.fade_animation = QPropertyAnimation(self.opacity_effect, b"opacity")
-        self.fade_animation.setDuration(60)
-        
+        # No open/close fade: the bar is opened with a hotkey many times a day and must feel instant.
         self.setFixedSize(*BASE_SIZE)
         self.center_on_screen()
 
@@ -2619,7 +2608,7 @@ class ShellSenseUI(QWidget):
                 self.typing_index = 0
                 
             self.update_placeholder_suggestion()
-            self.placeholder_timer.start(3000)
+            self.placeholder_timer.start(5000)
 
             self._refresh_hint()
             self.setFixedSize(*BASE_SIZE)
@@ -2656,9 +2645,8 @@ class ShellSenseUI(QWidget):
             self.current_suggestion = self.suggestion_pool[self.suggestion_index]
             self.suggestion_index = (self.suggestion_index + 1) % len(self.suggestion_pool)
             self.typing_index = 0
-            self.search_bar.setPlaceholderText("")
-            # 40ms per character makes it very smooth
-            self.typing_timer.start(40)
+            # Shown whole at once: a typing animation delays reading the example and distracts.
+            self.search_bar.setPlaceholderText(self.current_suggestion)
 
     def type_next_char(self):
         if self.typing_index < len(self.current_suggestion):
