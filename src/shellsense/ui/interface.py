@@ -44,6 +44,10 @@ PBT_APMRESUMEAUTOMATIC = 0x0012
 _ACTIVE_PREDICT_WORKERS: set[QThread] = set()
 
 
+# One window width everywhere; the empty bar is the search row plus a one-line hint, so it never jumps.
+BASE_SIZE = (620, 88)
+
+
 class HotkeySignaler(QObject):
     signal = pyqtSignal()
 
@@ -94,8 +98,11 @@ class ShellSenseUI(QWidget):
                            (hasattr(self, 'conversion_widget') and self.conversion_widget.isVisible()) or
                            (hasattr(self, 'feedback_panel') and self.feedback_panel.isVisible()))
             self.divider.setVisible(has_results)
+            if hasattr(self, 'hint_label'):
+                self.hint_label.setVisible(not has_results and not getattr(self, '_preview_visible', False)
+                                           and not (hasattr(self, 'translation_widget') and self.translation_widget.isVisible()))
             if hasattr(self, 'result_actions_widget'):
-                self.result_actions_widget.setVisible(self.result_label.isVisible())
+                self.result_actions_widget.setVisible(self.result_label.isVisible() and not getattr(self, '_preview_visible', False))
 
     def showEvent(self, event):
         if hasattr(self, 'fade_animation'):
@@ -577,7 +584,7 @@ class ShellSenseUI(QWidget):
         self.timer_widget.setVisible(False)
         self.alert_widget.setVisible(True)
         
-        self.setFixedSize(600, 190)
+        self.setFixedSize(620, 190)
         self.center_on_screen()
         self.show()
         self.raise_()
@@ -674,10 +681,10 @@ class ShellSenseUI(QWidget):
             for btn in self.rating_buttons:
                 btn.setChecked(False)
                 
-            self.setFixedSize(600, 360)
+            self.setFixedSize(620, 360)
             self.feedback_comment_input.setFocus()
         else:
-            self.setFixedSize(600, 220)
+            self.setFixedSize(620, 220)
             
         self.center_on_screen()
 
@@ -691,7 +698,7 @@ class ShellSenseUI(QWidget):
             self.setFixedSize(700, 480)
             self.viewer_tabs.setFixedHeight(340)
         else:
-            self.setFixedSize(620, 60)
+            self.setFixedSize(*BASE_SIZE)
         self.center_on_screen()
 
     def _resolve_shell_command(self, cmd: str) -> list[str]:
@@ -817,7 +824,7 @@ class ShellSenseUI(QWidget):
                     btn.setChecked(False)
             
             # Show a size appropriate for the search bar + feedback panel
-            self.setFixedSize(600, 260)
+            self.setFixedSize(620, 260)
             self.center_on_screen()
             self.feedback_comment_input.setFocus()
 
@@ -962,7 +969,7 @@ class ShellSenseUI(QWidget):
             if hasattr(self, 'rating_buttons'):
                 for btn in self.rating_buttons:
                     btn.setChecked(False)
-        self.setFixedSize(620, 84)
+        self.setFixedSize(*BASE_SIZE)
         self.search_bar.clear()
         self.hide()
 
@@ -1259,7 +1266,16 @@ class ShellSenseUI(QWidget):
         self.search_bar.intent_selected.connect(self._on_intent_selected)
         self.search_bar.installEventFilter(self)
         container_layout.addWidget(self.search_bar)
-        
+
+        # One-line hint under the bar: recent queries when empty, key help while typing.
+        self.hint_label = QLabel(self.container)
+        self.hint_label.setFixedHeight(20)
+        self.hint_label.setStyleSheet(
+            "QLabel { background: transparent; border: none; color: #8a94a6; font-size: 12px;"
+            " padding: 0px 14px; font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; }")
+        container_layout.addWidget(self.hint_label)
+        self._refresh_hint()
+
         # Placeholder rotation and typing timers (started only when shown)
         self.placeholder_timer = QTimer(self)
         self.placeholder_timer.timeout.connect(self.update_placeholder_suggestion)
@@ -2022,7 +2038,7 @@ class ShellSenseUI(QWidget):
         self.fade_animation = QPropertyAnimation(self.opacity_effect, b"opacity")
         self.fade_animation.setDuration(60)
         
-        self.setFixedSize(620, 60)
+        self.setFixedSize(*BASE_SIZE)
         self.center_on_screen()
 
     def center_on_screen(self):
@@ -2043,6 +2059,7 @@ class ShellSenseUI(QWidget):
             self._history_shown = ""
         self._cancel_predict_worker()
         self._preview_timer.start()
+        self._refresh_hint()
         if self._preview_visible and self.search_bar.text().strip():
             # A live preview is showing: keep the window steady; the debounced update refreshes it.
             return
@@ -2055,7 +2072,7 @@ class ShellSenseUI(QWidget):
                 self.viewer_tabs.setVisible(False)
             if hasattr(self, 'divider'):
                 self.divider.setVisible(False)
-            self.setFixedSize(620, 60)
+            self.setFixedSize(*BASE_SIZE)
             self.center_on_screen()
             
         # Collapse timer widget if search bar text is edited to something other than timer triggers
@@ -2063,7 +2080,7 @@ class ShellSenseUI(QWidget):
             txt = self.search_bar.text().strip().lower()
             if txt not in ('timer', 'timers', 'set timer', 'set a timer', 'timer pane'):
                 self.timer_widget.setVisible(False)
-                self.setFixedSize(600, 88)
+                self.setFixedSize(*BASE_SIZE)
                 self.center_on_screen()
                 
         # Collapse alarm widget if search bar text is edited to something other than alarm triggers
@@ -2071,13 +2088,13 @@ class ShellSenseUI(QWidget):
             txt = self.search_bar.text().strip().lower()
             if txt not in ('alarm', 'alarms', 'set alarm', 'set a alarm', 'set an alarm', 'alarm pane'):
                 self.alarm_widget.setVisible(False)
-                self.setFixedSize(600, 88)
+                self.setFixedSize(*BASE_SIZE)
                 self.center_on_screen()
                 
         # Collapse alert widget if user types a new command
         if hasattr(self, 'alert_widget') and self.alert_widget.isVisible():
             self.alert_widget.setVisible(False)
-            self.setFixedSize(600, 88)
+            self.setFixedSize(*BASE_SIZE)
             self.center_on_screen()
             
         # Collapse conversion widget if search bar text is edited to something other than bare category words
@@ -2086,7 +2103,7 @@ class ShellSenseUI(QWidget):
             categories = ('length', 'distance', 'area', 'volume', 'weight', 'mass', 'mass/weight', 'speed', 'pressure', 'power', 'temperature', 'temp', 'currency', 'timezone', 'tz', 'time', 'timezone conversion', 'time conversion', 'number system', 'number conversion', 'number system conversion', 'base conversion', 'base', 'number base')
             if txt not in categories:
                 self.conversion_widget.setVisible(False)
-                self.setFixedSize(600, 88)
+                self.setFixedSize(*BASE_SIZE)
                 self.center_on_screen()
 
         # Collapse translation widget if search bar text is edited to something other than translation keywords
@@ -2095,8 +2112,22 @@ class ShellSenseUI(QWidget):
             trans_keywords = ("translate", "translation", "translate language", "translation pane")
             if txt not in trans_keywords:
                 self.translation_widget.setVisible(False)
-                self.setFixedSize(600, 88)
+                self.setFixedSize(*BASE_SIZE)
                 self.center_on_screen()
+
+    def _refresh_hint(self):
+        if not hasattr(self, 'hint_label'):
+            return
+        text = self.search_bar.text().strip()
+        if text:
+            msg = "Enter to run  ·  Esc to close"
+        else:
+            recent = [r for r in self.query_history.recent(3) if len(r) <= 28]
+            if recent:
+                msg = "Recent  " + "  ·  ".join(recent) + "     ↑ to browse"
+            else:
+                msg = "Tab to try the suggestion  ·  Enter to run  ·  Esc to close"
+        self.hint_label.setText(msg)
 
     def _update_live_preview(self):
         """Show what Enter would do for the current text, without running anything."""
@@ -2127,6 +2158,7 @@ class ShellSenseUI(QWidget):
             if hasattr(self, 'result_actions_widget'):
                 self.result_actions_widget.setVisible(False)
             if not self._preview_visible:
+                self._preview_visible = True  # before resizing: the size hook keeps the action buttons hidden
                 self.setFixedSize(620, 110)
                 self.center_on_screen()
             self._preview_visible = True
@@ -2138,7 +2170,7 @@ class ShellSenseUI(QWidget):
         self.result_label.setVisible(False)
         if hasattr(self, 'divider'):
             self.divider.setVisible(False)
-        self.setFixedSize(620, 60)
+        self.setFixedSize(*BASE_SIZE)
         self.center_on_screen()
 
     def _cancel_predict_worker(self):
@@ -2283,14 +2315,14 @@ class ShellSenseUI(QWidget):
             if "Available Functions:" in result:
                 self.result_label.setText(result)
                 self.result_label.setVisible(True)
-                self.setFixedSize(600, 380)
+                self.setFixedSize(620, 380)
                 self.center_on_screen()
                 return
                 
             if "Active Windows Startup Applications:" in result:
                 self.result_label.setText(result)
                 self.result_label.setVisible(True)
-                self.setFixedSize(600, 380)
+                self.setFixedSize(620, 380)
                 self.center_on_screen()
                 return
                 
@@ -2300,7 +2332,7 @@ class ShellSenseUI(QWidget):
                 self.timer_val_input.clear()
                 self.timer_task_input.clear()
                 self.timer_val_input.setStyleSheet("")
-                self.setFixedSize(600, 290)
+                self.setFixedSize(620, 290)
                 self.center_on_screen()
                 QTimer.singleShot(10, self.timer_val_input.setFocus)
                 return
@@ -2309,7 +2341,7 @@ class ShellSenseUI(QWidget):
                 self.result_label.setVisible(False)
                 self.alarm_widget.setVisible(True)
                 self.prepopulate_alarm_time()
-                self.setFixedSize(600, 260)
+                self.setFixedSize(620, 260)
                 self.center_on_screen()
                 QTimer.singleShot(10, self.alarm_task_input.setFocus)
                 return
@@ -2589,7 +2621,8 @@ class ShellSenseUI(QWidget):
             self.update_placeholder_suggestion()
             self.placeholder_timer.start(3000)
 
-            self.setFixedSize(600, 88)
+            self._refresh_hint()
+            self.setFixedSize(*BASE_SIZE)
             self.show()
             self.raise_()
             self.activateWindow()

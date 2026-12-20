@@ -20,6 +20,10 @@ class QueryHistory:
     def reset(self) -> None:
         self._cursor = len(self._items)
 
+    def recent(self, n: int) -> list[str]:
+        """Newest-first copy of the last n entries; does not move the browse cursor."""
+        return self._items[::-1][: max(0, n)]
+
     def previous(self) -> str | None:
         """Older entry, or None when history is empty. Stays on the oldest at the end."""
         if not self._items:

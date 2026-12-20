@@ -35,3 +35,13 @@ def test_limit_drops_oldest():
     assert h.previous() == "c"
     assert h.previous() == "b"
     assert h.previous() == "b"
+
+
+def test_recent_returns_newest_first_without_moving_cursor():
+    h = QueryHistory()
+    for q in ("a", "b", "c", "d"):
+        h.add(q)
+    assert h.recent(3) == ["d", "c", "b"]
+    assert h.recent(0) == []
+    assert QueryHistory().recent(3) == []
+    assert h.previous() == "d"  # cursor untouched by recent()
