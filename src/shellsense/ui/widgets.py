@@ -1108,6 +1108,7 @@ class ViewerTabWidget(QFrame):
             }
             QTableWidget {
                 background-color: transparent;
+                alternate-background-color: rgba(255, 255, 255, 0.03);
                 border: none;
                 color: #e2e8f0;
                 font-family: 'Segoe UI Variable Text', 'Segoe UI', -apple-system, sans-serif;
@@ -1119,6 +1120,13 @@ class ViewerTabWidget(QFrame):
             QTableWidget::item {
                 padding: 7px 10px;
                 border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+            }
+            QHeaderView {
+                background-color: transparent;
+            }
+            QTableCornerButton::section {
+                background-color: transparent;
+                border: none;
             }
             QHeaderView::section {
                 background-color: rgba(255, 255, 255, 0.03);

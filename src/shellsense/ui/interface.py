@@ -15,7 +15,7 @@ import threading
 import keyboard
 import webbrowser
 from ctypes import windll, wintypes
-from PyQt6.QtWidgets import QApplication, QWidget, QLineEdit, QVBoxLayout, QSystemTrayIcon, QMenu, QLabel, QFrame, QHBoxLayout, QComboBox, QPushButton, QScrollArea, QGraphicsOpacityEffect, QDialog
+from PyQt6.QtWidgets import QApplication, QWidget, QLineEdit, QVBoxLayout, QSystemTrayIcon, QMenu, QLabel, QFrame, QHBoxLayout, QComboBox, QPushButton, QScrollArea, QGraphicsOpacityEffect, QDialog, QStyledItemDelegate
 from PyQt6.QtGui import QIcon, QAction
 from PyQt6.QtCore import Qt, pyqtSignal, QObject, QTimer, QThread, QPropertyAnimation, QEvent
 
@@ -46,6 +46,16 @@ _ACTIVE_PREDICT_WORKERS: set[QThread] = set()
 
 # One window width everywhere; the empty bar is the search row plus a one-line hint, so it never jumps.
 BASE_SIZE = (620, 88)
+
+
+class FullNameDelegate(QStyledItemDelegate):
+    """Closed combo shows the short code; the dropdown list shows the full name stored in UserRole."""
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        full = index.data(Qt.ItemDataRole.UserRole)
+        if full:
+            option.text = full
 
 
 class HotkeySignaler(QObject):
@@ -187,11 +197,9 @@ class ShellSenseUI(QWidget):
 
     def refresh_suggestion_pool(self):
         try:
-            from shellsense.core.config_manager import ConfigManager
-            snippets = ConfigManager.get_snippets() or {}
-            shortcuts = ConfigManager.get_shortcuts() or {}
-            pool = [k for k in snippets.keys()] + [k for k in shortcuts.keys()]
-            pool.extend(["10 USD to EUR", "5 miles to km", "timer 10m", "last download", "clean temp files", "lock screen"])
+            # Built-in examples only: the user's own snippet and shortcut names must never appear unprompted.
+            pool = ["10 USD to EUR", "5 miles to km", "timer 10m", "last download", "clean temp files", "lock screen",
+                    "alarm 7:30 am", "translate", "show startup apps", "help"]
             import random
             random.shuffle(pool)
             self.suggestion_pool = pool
@@ -364,30 +372,22 @@ class ShellSenseUI(QWidget):
         elif category.lower() == "number system":
             display_name = "Number System"
             
-        self.conv_title_label.setText(f"{display_name} Conversion:")
+        self.conv_title_label.setText(display_name)
         
         units = CONVERSION_CATEGORIES_UNITS.get(category.lower(), [])
         
-        display_units = []
+        full_names = {}
         if category.lower() == "currency":
-            for u in units:
-                display_units.append(CURRENCY_NAMES.get(u, u))
+            full_names = CURRENCY_NAMES
         elif category.lower() == "timezone":
-            for u in units:
-                display_units.append(TIMEZONE_NAMES.get(u, u))
-        else:
-            display_units = units
-            
+            full_names = TIMEZONE_NAMES
+
         self.conv_from_combo.clear()
         self.conv_to_combo.clear()
-        self.conv_from_combo.addItems(display_units)
-        self.conv_to_combo.addItems(display_units)
-        
-        try:
-            self.conv_from_combo.view().setMinimumWidth(280)
-            self.conv_to_combo.view().setMinimumWidth(280)
-        except Exception:
-            pass
+        for combo in (self.conv_from_combo, self.conv_to_combo):
+            for u in units:
+                combo.addItem(u, full_names.get(u))
+            combo.view().setMinimumWidth(340 if full_names else 0)
         
         # Select defaults (e.g. from index 0, to index 1 if available)
         if len(units) > 1:
@@ -407,7 +407,7 @@ class ShellSenseUI(QWidget):
         self.conv_time_ampm.setVisible(is_timezone)
         
         # Expand window height to support form
-        self.setFixedSize(700, 160)
+        self.setFixedSize(620, 160)
         self.center_on_screen()
         
         if is_timezone:
@@ -538,7 +538,7 @@ class ShellSenseUI(QWidget):
         elif len(langs) > 1:
             self.trans_dest_combo.setCurrentIndex(1)
             
-        self.setFixedSize(700, 160)
+        self.setFixedSize(620, 160)
         self.center_on_screen()
         QTimer.singleShot(10, self.trans_text_input.setFocus)
 
@@ -1717,6 +1717,7 @@ class ShellSenseUI(QWidget):
         conv_layout.addWidget(self.conv_time_ampm)
         
         self.conv_from_combo = QComboBox(self.conversion_widget)
+        self.conv_from_combo.setItemDelegate(FullNameDelegate(self.conv_from_combo))
         conv_layout.addWidget(self.conv_from_combo)
         
         to_label = QLabel("to", self.conversion_widget)
@@ -1724,6 +1725,7 @@ class ShellSenseUI(QWidget):
         conv_layout.addWidget(to_label)
         
         self.conv_to_combo = QComboBox(self.conversion_widget)
+        self.conv_to_combo.setItemDelegate(FullNameDelegate(self.conv_to_combo))
         conv_layout.addWidget(self.conv_to_combo)
         
         self.conv_convert_btn = QPushButton("Convert", self.conversion_widget)
