@@ -10,7 +10,7 @@ from PyQt6.QtWidgets import (
     QPushButton, QCheckBox, QComboBox, QWidget
 )
 from PyQt6.QtCore import Qt, QPoint, QEvent, pyqtSignal, QThread, QTimer
-from PyQt6.QtGui import QMouseEvent, QKeyEvent, QColor
+from PyQt6.QtGui import QMouseEvent, QKeyEvent, QColor, QShortcut, QKeySequence
 from shellsense.core.logger import logger
 
 _ACTIVE_INFERENCE_WORKERS: set[QThread] = set()
@@ -1259,6 +1259,16 @@ class ViewerTabWidget(QFrame):
         """)
         self.refresh_btn.clicked.connect(self.refresh_all)
         toolbar_layout.addWidget(self.refresh_btn)
+
+        self.add_btn.setToolTip("Add an item to this tab")
+        self.edit_btn.setToolTip("Edit the selected row")
+        self.del_btn.setToolTip("Delete the selected row (Del)")
+        for btn in (self.add_btn, self.edit_btn, self.del_btn, self.refresh_btn):
+            btn.setMinimumHeight(30)
+        # Del deletes the selected row, but never while the user is typing in the filter box.
+        del_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Delete), self)
+        del_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        del_shortcut.activated.connect(lambda: None if self.search_filter.hasFocus() else self._on_delete_selected_clicked())
 
         main_layout.addLayout(toolbar_layout)
 
