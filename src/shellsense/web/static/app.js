@@ -1,7 +1,7 @@
 const API_BASE = '/api';
 
 /**
- * Zero-Knowledge Client-Side Web Vault
+ * Client-side encrypted web vault
  * Implements PBKDF2-HMAC-SHA256 (100,000 iterations) + AES-GCM-256.
  * The Master Password and raw secrets never leave the browser.
  */
@@ -565,7 +565,7 @@ const app = {
         window.open(gmailUrl, '_blank', 'noopener,noreferrer');
     },
 
-    // --- AI Command Palette & Tokenized Bar Logic ---
+    // --- AI Command Palette Logic ---
     paletteState: {
         mode: 'IDLE', // 'IDLE', 'PASSWORD_KEY', 'PASSWORD_VAL', 'FILE_NAME', 'COMMAND_PROMPT'
         tokens: [],

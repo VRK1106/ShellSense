@@ -24,7 +24,7 @@ def run_cli():
                 break
                 
             intent, confidence = brain.predict(user_input)
-            print(f"Detected intent: {intent} (Confidence: {confidence:.2f})")
+            print(f"Understood as: {intent} ({confidence:.0%} sure)")
 
             if intent is None or intent == "MODEL_UNAVAILABLE":
                 print("Model unavailable. Cannot execute command.")

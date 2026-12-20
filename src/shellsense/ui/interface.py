@@ -1486,13 +1486,15 @@ class ShellSenseUI(QWidget):
         row1_layout.setSpacing(8)
         
         title_label = QLabel("Set Timer:", self.timer_widget)
+        title_label.setToolTip("Shortcut: type timer 5 min tea in the bar")
         title_label.setStyleSheet("font-weight: 500; color: #ffffff; font-size: 15px;")
         row1_layout.addWidget(title_label)
         
         row1_layout.addStretch()
         
         self.timer_val_input = QLineEdit(self.timer_widget)
-        self.timer_val_input.setPlaceholderText("Time...")
+        self.timer_val_input.setPlaceholderText("Duration")
+        self.timer_val_input.setToolTip("Or type it in the bar: timer 5 min tea")
         self.timer_val_input.setFixedWidth(80)
         row1_layout.addWidget(self.timer_val_input)
         
