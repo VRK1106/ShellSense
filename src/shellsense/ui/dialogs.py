@@ -266,134 +266,98 @@ class DestructiveConfirmDialog(QDialog):
             return
         super().keyPressEvent(event)
 
-class RegistrationDialog(QDialog):
-    def __init__(self, parent=None):
+class WelcomeDialog(QDialog):
+    """Shown once on a new install. Asks for nothing; closing it any way is fine."""
+
+    def __init__(self, hotkey: str, hotkey_ok: bool = True, parent=None):
         super().__init__(parent)
+        self.setWindowTitle("Welcome to ShellSense")
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.initUI()
-        
-    def initUI(self):
-        self.setFixedSize(360, 300)
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        
         container = QFrame(self)
         container.setObjectName("Container")
+        container.setFixedWidth(420)
         container.setStyleSheet("""
             QFrame#Container {
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1a1a2e, stop:1 #11111e);
-                border: 1px solid rgba(255, 255, 255, 0.15);
+                background: #0f1118;
+                border: 1px solid rgba(255, 255, 255, 0.12);
                 border-radius: 12px;
             }
-            QLabel {
-                color: #ffffff;
-                font-family: 'Segoe UI', 'Inter', sans-serif;
-                border: none;
+            QLabel, QCheckBox {
+                color: #e2e8f0;
+                font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+                font-size: 13px;
                 background: transparent;
             }
-            QLineEdit {
-                background-color: rgba(255, 255, 255, 15);
-                border: 1px solid rgba(255, 255, 255, 0.15);
-                border-radius: 6px;
-                color: white;
-                font-size: 13px;
-                padding: 6px;
-                font-family: 'Segoe UI', sans-serif;
-            }
-            QLineEdit:focus {
-                border-color: rgba(0, 122, 255, 180);
-            }
             QPushButton {
-                background-color: rgba(0, 122, 255, 180);
-                border: 1px solid rgba(0, 122, 255, 255);
-                border-radius: 6px;
-                color: white;
+                background-color: #2563eb;
+                border: 1px solid #3b82f6;
+                border-radius: 7px;
+                color: #ffffff;
                 font-size: 13px;
-                font-weight: bold;
-                padding: 8px;
-                font-family: 'Segoe UI', sans-serif;
+                font-weight: 600;
+                padding: 9px;
             }
-            QPushButton:hover {
-                background-color: rgba(0, 122, 255, 230);
-            }
+            QPushButton:hover, QPushButton:focus { background-color: #1d4ed8; border-color: #93c5fd; }
         """)
-        
-        inner_layout = QVBoxLayout(container)
-        inner_layout.setContentsMargins(20, 20, 20, 20)
-        inner_layout.setSpacing(10)
-        
-        header = QLabel("ShellSense Setup", container)
-        header.setStyleSheet("font-size: 16px; font-weight: bold; color: #3b82f6;")
-        inner_layout.addWidget(header)
-        
-        subtext = QLabel("Please enter your details to personalize your experience.", container)
-        subtext.setStyleSheet("font-size: 11px; color: rgba(255, 255, 255, 160);")
-        subtext.setWordWrap(True)
-        inner_layout.addWidget(subtext)
-        
-        name_label = QLabel("Full name", container)
-        name_label.setStyleSheet("font-size: 11px; color: rgba(255, 255, 255, 190);")
-        inner_layout.addWidget(name_label)
-        self.name_input = QLineEdit(container)
-        self.name_input.setPlaceholderText("Full Name")
-        inner_layout.addWidget(self.name_input)
-        
-        email_label = QLabel("Email address", container)
-        email_label.setStyleSheet("font-size: 11px; color: rgba(255, 255, 255, 190);")
-        inner_layout.addWidget(email_label)
-        self.email_input = QLineEdit(container)
-        self.email_input.setPlaceholderText("Email Address")
-        inner_layout.addWidget(self.email_input)
-        
-        self.error_label = QLabel("", container)
-        self.error_label.setStyleSheet("color: #ef4444; font-size: 11px; font-weight: 500;")
-        self.error_label.setVisible(False)
-        inner_layout.addWidget(self.error_label)
-        
-        submit_btn = QPushButton("Submit", container)
-        submit_btn.clicked.connect(self.validate_and_submit)
-        inner_layout.addWidget(submit_btn)
-        
+        inner = QVBoxLayout(container)
+        inner.setContentsMargins(24, 22, 24, 22)
+        inner.setSpacing(12)
+
+        title = QLabel("ShellSense is ready", container)
+        title.setStyleSheet("font-size: 18px; font-weight: 600; color: #f8fafc;")
+        inner.addWidget(title)
+
+        if hotkey_ok:
+            how = f"Press <b>{hotkey}</b> in any app, type, then press Enter."
+        else:
+            how = (f"Another app already uses {hotkey}. Click the ShellSense icon near the clock to open it, "
+                   "or type <b>settings</b> to pick a different shortcut.")
+        self.how_label = QLabel(how, container)
+        self.how_label.setWordWrap(True)
+        inner.addWidget(self.how_label)
+
+        examples = QLabel(
+            "<table cellspacing='0' cellpadding='4'>"
+            "<tr><td><code>15% of 80</code></td><td style='color:#94a3b8'>calculate</td></tr>"
+            "<tr><td><code>10 miles to km</code></td><td style='color:#94a3b8'>convert units, money or time zones</td></tr>"
+            "<tr><td><code>timer 5 min tea</code></td><td style='color:#94a3b8'>set a timer</td></tr>"
+            "<tr><td><code>open notepad</code></td><td style='color:#94a3b8'>open an app or folder</td></tr>"
+            "</table>", container)
+        inner.addWidget(examples)
+
+        self.startup_checkbox = QCheckBox("Start ShellSense with Windows", container)
+        from shellsense.core import startup
+        self.startup_checkbox.setChecked(startup.is_enabled())
+        self.startup_checkbox.toggled.connect(self._toggle_startup)
+        inner.addWidget(self.startup_checkbox)
+
+        privacy = QLabel("No account needed. Your data stays on this PC. "
+                         "Currency rates and translations use the internet.", container)
+        privacy.setWordWrap(True)
+        privacy.setStyleSheet("color: #94a3b8; font-size: 12px;")
+        inner.addWidget(privacy)
+
+        try_btn = QPushButton("Try it now", container)
+        try_btn.setDefault(True)
+        try_btn.clicked.connect(self.accept)
+        inner.addWidget(try_btn)
+        try_btn.setFocus()
+
         layout.addWidget(container)
-        self.center_on_screen()
-        
-    def center_on_screen(self):
-        screen = QApplication.primaryScreen().geometry()
-        x = (screen.width() - self.width()) // 2
-        y = (screen.height() - self.height()) // 2
-        self.move(x, y)
-        
-    def validate_and_submit(self):
-        name = self.name_input.text().strip()
-        email = self.email_input.text().strip()
-        
-        if not name:
-            self.error_label.setText("Name field cannot be empty.")
-            self.error_label.setVisible(True)
-            return
-            
-        if not email:
-            self.error_label.setText("Email field cannot be empty.")
-            self.error_label.setVisible(True)
-            return
-            
-        if "@" not in email or "." not in email:
-            self.error_label.setText("Please enter a valid email address.")
-            self.error_label.setVisible(True)
-            return
-            
-        import os
-        import json
-        from shellsense.core.config import USER_DIR
-        user_info_path = os.path.join(USER_DIR, "user_info.json")
+        self.adjustSize()
+        center_widget_on_screen(self)
+
+    def _toggle_startup(self, enabled: bool):
+        from shellsense.core import startup
         try:
-            with open(user_info_path, "w") as f:
-                json.dump({"name": name, "email": email}, f)
-            self.accept()
-        except Exception as e:
-            self.error_label.setText(f"Save error: {e}")
-            self.error_label.setVisible(True)
+            startup.set_enabled(enabled)
+        except OSError as e:
+            logger.error(f"Failed to toggle startup: {e}")
+            self.startup_checkbox.setText("Start ShellSense with Windows (Windows did not allow this)")
 
 
 class ConfirmDeleteDialog(QDialog):

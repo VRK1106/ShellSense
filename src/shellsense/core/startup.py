@@ -1,0 +1,45 @@
+"""Start-with-Windows switch: an HKCU Run value, or the shortcut the installer can create."""
+import os
+import sys
+import winreg
+
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+VALUE_NAME = "ShellSense"
+
+
+def launch_command() -> str:
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}"'
+    main_py = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "main.py"))
+    return f'"{sys.executable}" "{main_py}"'
+
+
+def _startup_shortcut() -> str:
+    return os.path.join(os.environ.get("APPDATA", ""),
+                        r"Microsoft\Windows\Start Menu\Programs\Startup\ShellSense.lnk")
+
+
+def is_enabled() -> bool:
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+            if winreg.QueryValueEx(key, VALUE_NAME)[0]:
+                return True
+    except OSError:
+        pass
+    return os.path.exists(_startup_shortcut())
+
+
+def set_enabled(enabled: bool) -> None:
+    """Raises OSError when Windows refuses the change."""
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+        if enabled:
+            winreg.SetValueEx(key, VALUE_NAME, 0, winreg.REG_SZ, launch_command())
+        else:
+            try:
+                winreg.DeleteValue(key, VALUE_NAME)
+            except FileNotFoundError:
+                pass
+    # Either way the Run value is now the only switch, so the app never starts twice.
+    shortcut = _startup_shortcut()
+    if os.path.exists(shortcut):
+        os.remove(shortcut)

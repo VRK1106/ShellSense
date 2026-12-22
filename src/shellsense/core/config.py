@@ -27,16 +27,43 @@ else:
 
 COMMANDS_PATH = os.path.join(USER_DIR, "commands.json")
 
+# What each recognised phrase runs. commands.json can override any of these; a new install has no such file.
+BUILTIN_COMMANDS = {
+    "POWER_OFF": ["shutdown", "/s", "/t", "0"],
+    "POWER_OFF_TIMER": ["shutdown", "/s", "/t", "{s}"],
+    "SHUTDOWN_TIMER": ["shutdown", "/s", "/t", "{s}"],
+    "RESTART": ["shutdown", "/r", "/t", "0"],
+    "LOCK_SCREEN": ["rundll32.exe", "user32.dll,LockWorkStation"],
+    "CHECK_RESOURCES": ["taskmgr.exe", "/7"],
+    "PROCESS_KILL": ["taskkill", "/F", "/PID", "{pid}"],
+    "STORAGE_INFO": ["explorer.exe", "ms-settings:storagesense"],
+    "SHOW_SYSTEM_INFO": ["msinfo32.exe"],
+    "DRIVER_MGMT": ["cmd", "/c", "start", "devmgmt.msc"],
+    "OPEN_CALCULATOR": ["calc.exe"],
+    "OPEN_CMD": ["cmd", "/c", "start", "cmd"],
+    "OPEN_TASK_MANAGER": ["taskmgr.exe"],
+    "SHOW_TASKS": ["taskmgr.exe"],
+    "OPEN_NETWORK_SETTINGS": ["explorer.exe", "ms-settings:network-wifi"],
+    "OPEN_NET": ["explorer.exe", "ms-settings:network-wifi"],
+    "CHECK_IP": ["cmd", "/c", "ipconfig /all & pause"],
+    "PING_GOOGLE": ["cmd", "/c", "ping 8.8.8.8 & pause"],
+    "DNS_LOOKUP": ["cmd", "/c", "nslookup google.com & pause"],
+    "TRACE_ROUTE": ["cmd", "/c", "tracert 8.8.8.8 & pause"],
+}
+
+
 def load_safe_commands():
     import json
+    commands = dict(BUILTIN_COMMANDS)
     if os.path.exists(COMMANDS_PATH):
         try:
             with open(COMMANDS_PATH, "r", encoding="utf-8") as f:
                 data = json.load(f)
-                return data if isinstance(data, dict) else {}
+                if isinstance(data, dict):
+                    commands.update(data)
         except Exception as e:
             print(f"Error loading commands.json: {e}")
-    return {}
+    return commands
 
 SAFE_COMMANDS = load_safe_commands()
 
@@ -47,7 +74,7 @@ FEEDBACK_ENTRY_QUERY = "entry.1031596501"
 FEEDBACK_ENTRY_OUTPUT = "entry.55134923"
 FEEDBACK_ENTRY_RATING = "entry.1053210131"
 FEEDBACK_ENTRY_COMMENT = "entry.1635821479"
-FEEDBACK_ENTRY_USER_NAME = "entry.2142960445"
-FEEDBACK_ENTRY_USER_EMAIL = "entry.1486106542"
+# The form marks its name and email questions as required, so they get a fixed answer.
+FEEDBACK_ANONYMOUS_FIELDS = {"entry.2142960445": "Anonymous", "entry.1486106542": "not collected"}
 
 

@@ -260,7 +260,8 @@ def evaluate_help(query: str):
             "<span style='color: #888888;'>•</span> <b>Alarms & Timers</b>: Manages background count downs (e.g. <code>timer 5 minutes</code>)<br>"
             "<span style='color: #888888;'>•</span> <b>Instant File Finder</b>: Locates the most recent file (e.g. <code>open last download</code>)<br>"
             "<span style='color: #888888;'>•</span> <b>System Cleaner & Tuning</b>: Optimizes PC and boot apps (e.g. <code>clean temp files</code>, <code>show startup apps</code>)<br>"
-            "<span style='color: #888888;'>•</span> <b>System OS Commands</b>: Controls Windows actions (e.g. <code>lock screen</code>, <code>shutdown in 1 hour</code>)"
+            "<span style='color: #888888;'>•</span> <b>System OS Commands</b>: Controls Windows actions (e.g. <code>lock screen</code>, <code>shutdown in 1 hour</code>)<br>"
+            "<span style='color: #888888;'>•</span> <b>Settings</b>: Changes the shortcut, startup and backups (type <code>settings</code>)"
             "</div>"
         )
         return True, help_html

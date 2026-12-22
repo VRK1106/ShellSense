@@ -1063,6 +1063,7 @@ class ViewerTabWidget(QFrame):
     - Tab 4: Preferences & Backup (settings, shell selector, JSON export/restore)
     """
     entry_deleted = pyqtSignal(str, str) # (category, key)
+    hotkey_changed = pyqtSignal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1412,7 +1413,8 @@ class ViewerTabWidget(QFrame):
         panel_layout.addWidget(sec1_title)
 
         self.startup_checkbox = QCheckBox("Launch ShellSense automatically at Windows startup", panel)
-        self.startup_checkbox.setChecked(self._is_startup_enabled())
+        from shellsense.core import startup
+        self.startup_checkbox.setChecked(startup.is_enabled())
         self.startup_checkbox.setStyleSheet("""
             QCheckBox {
                 color: #e2e8f0;
@@ -1433,6 +1435,38 @@ class ViewerTabWidget(QFrame):
         """)
         self.startup_checkbox.toggled.connect(self._toggle_startup)
         panel_layout.addWidget(self.startup_checkbox)
+
+        combo_style = """
+            QComboBox {
+                background: rgba(255, 255, 255, 0.05);
+                border: 1px solid rgba(255, 255, 255, 0.15);
+                border-radius: 6px;
+                color: #ffffff;
+                padding: 4px 10px;
+                font-size: 12px;
+                min-width: 220px;
+            }
+            QComboBox QAbstractItemView {
+                background: #1a1d27;
+                color: #ffffff;
+                selection-background-color: #2563eb;
+            }
+        """
+        hotkey_row = QHBoxLayout()
+        hotkey_row.setSpacing(10)
+        hotkey_lbl = QLabel("Shortcut that opens ShellSense:", panel)
+        hotkey_lbl.setStyleSheet("color: #94a3b8; font-size: 12px;")
+        hotkey_row.addWidget(hotkey_lbl)
+        from shellsense.core.hotkey import HOTKEYS, current_hotkey
+        self.hotkey_combo = QComboBox(panel)
+        self.hotkey_combo.setAccessibleName("Shortcut that opens ShellSense")
+        self.hotkey_combo.addItems(HOTKEYS)
+        self.hotkey_combo.setCurrentText(current_hotkey())
+        self.hotkey_combo.setStyleSheet(combo_style)
+        self.hotkey_combo.currentTextChanged.connect(self._on_hotkey_changed)
+        hotkey_row.addWidget(self.hotkey_combo)
+        hotkey_row.addStretch()
+        panel_layout.addLayout(hotkey_row)
 
         # Section 2: Terminal Shell
         sec2_title = QLabel("DEFAULT COMMAND SHELL", panel)
@@ -1457,22 +1491,7 @@ class ViewerTabWidget(QFrame):
         if idx >= 0:
             self.shell_combo.setCurrentIndex(idx)
         self.shell_combo.currentTextChanged.connect(self._on_shell_changed)
-        self.shell_combo.setStyleSheet("""
-            QComboBox {
-                background: rgba(255, 255, 255, 0.05);
-                border: 1px solid rgba(255, 255, 255, 0.15);
-                border-radius: 6px;
-                color: #ffffff;
-                padding: 4px 10px;
-                font-size: 12px;
-                min-width: 220px;
-            }
-            QComboBox QAbstractItemView {
-                background: #1a1d27;
-                color: #ffffff;
-                selection-background-color: #2563eb;
-            }
-        """)
+        self.shell_combo.setStyleSheet(combo_style)
         shell_row.addWidget(self.shell_combo)
         shell_row.addStretch()
         panel_layout.addLayout(shell_row)
@@ -1538,7 +1557,7 @@ class ViewerTabWidget(QFrame):
         if hasattr(self, 'search_filter'):
             self.search_filter.clear()
         is_records = idx != 3
-        for widget in (self.search_filter, self.add_btn, self.edit_btn, self.del_btn):
+        for widget in (self.search_filter, self.add_btn, self.edit_btn, self.del_btn, self.refresh_btn):
             widget.setVisible(is_records)
         self.hint_label.setText(self._HINTS[idx])
         if is_records:
@@ -1693,6 +1712,18 @@ class ViewerTabWidget(QFrame):
         self.refresh_vault()
         self.refresh_shortcuts()
         self.refresh_commands()
+        self._refresh_settings()
+
+    def _refresh_settings(self):
+        """The bar and the Records window each hold a copy of this screen; show what is really saved."""
+        from shellsense.core import startup
+        from shellsense.core.hotkey import current_hotkey
+        for widget in (self.hotkey_combo, self.startup_checkbox):
+            widget.blockSignals(True)
+        self.hotkey_combo.setCurrentText(current_hotkey())
+        self.startup_checkbox.setChecked(startup.is_enabled())
+        for widget in (self.hotkey_combo, self.startup_checkbox):
+            widget.blockSignals(False)
 
     def refresh_vault(self):
         try:
@@ -1898,40 +1929,13 @@ class ViewerTabWidget(QFrame):
         elif chosen == act_delete:
             self._confirm_and_delete("file", "File Shortcut", sc_name, self.refresh_shortcuts)
 
-    def _get_preferences_path(self) -> str:
-        from shellsense.core.config import USER_DIR
-        return os.path.join(USER_DIR, "preferences.json")
-
     def _load_preferred_shell(self) -> str:
-        default_shell = "PowerShell (powershell.exe)"
-        try:
-            from shellsense.core.config_manager import ConfigManager
-            prefs = ConfigManager.read_data(
-                self._get_preferences_path(),
-                "config_preferences",
-                default_data={"preferred_shell": default_shell},
-            )
-            if isinstance(prefs, dict):
-                return prefs.get("preferred_shell", default_shell)
-        except Exception as e:
-            logger.error(f"Error loading preferred shell: {e}")
-        return default_shell
+        from shellsense.core.preferences import get_pref
+        return get_pref("preferred_shell", "PowerShell (powershell.exe)")
 
     def _save_preferred_shell(self, shell_label: str):
-        try:
-            from shellsense.core.config_manager import ConfigManager
-            prefs_path = self._get_preferences_path()
-            prefs = ConfigManager.read_data(
-                prefs_path,
-                "config_preferences",
-                default_data={"preferred_shell": shell_label},
-            )
-            if not isinstance(prefs, dict):
-                prefs = {}
-            prefs["preferred_shell"] = shell_label
-            ConfigManager.write_data(prefs_path, "config_preferences", prefs)
-        except Exception as e:
-            logger.error(f"Error saving preferred shell: {e}")
+        from shellsense.core.preferences import set_pref
+        set_pref("preferred_shell", shell_label)
 
     def _on_shell_changed(self, shell_text: str):
         self._save_preferred_shell(shell_text)
@@ -1996,61 +2000,20 @@ class ViewerTabWidget(QFrame):
 
     # --- Windows Registry & Portability Methods ---
 
-    def _get_startup_lnk_path(self) -> str:
-        appdata = os.environ.get("APPDATA", "")
-        if appdata:
-            return os.path.join(appdata, r"Microsoft\Windows\Start Menu\Programs\Startup\ShellSense.lnk")
-        return ""
-
-    def _is_startup_enabled(self) -> bool:
-        reg_enabled = False
-        try:
-            import winreg
-            key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_READ)
-            val, _ = winreg.QueryValueEx(key, "ShellSense")
-            winreg.CloseKey(key)
-            reg_enabled = bool(val)
-        except Exception:
-            reg_enabled = False
-
-        lnk_path = self._get_startup_lnk_path()
-        lnk_enabled = os.path.exists(lnk_path) if lnk_path else False
-        return reg_enabled or lnk_enabled
-
     def _toggle_startup(self, enabled: bool):
+        from shellsense.core import startup
         try:
-            import winreg
-            import sys
-            import os
-            key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE)
-            if enabled:
-                exe = sys.executable
-                main_py = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "main.py"))
-                cmd = f'"{exe}" "{main_py}"'
-                winreg.SetValueEx(key, "ShellSense", 0, winreg.REG_SZ, cmd)
-                # Remove duplicate startup folder shortcut if present to guarantee only a single launch
-                lnk_path = self._get_startup_lnk_path()
-                if lnk_path and os.path.exists(lnk_path):
-                    try:
-                        os.remove(lnk_path)
-                    except Exception:
-                        pass
-                self._notify_parent("✅ ShellSense will now launch on Windows startup.")
-            else:
-                try:
-                    winreg.DeleteValue(key, "ShellSense")
-                except FileNotFoundError:
-                    pass
-                lnk_path = self._get_startup_lnk_path()
-                if lnk_path and os.path.exists(lnk_path):
-                    try:
-                        os.remove(lnk_path)
-                    except Exception:
-                        pass
-                self._notify_parent("ℹ️ ShellSense removed from Windows startup.")
-            winreg.CloseKey(key)
-        except Exception as e:
+            startup.set_enabled(enabled)
+            self._notify_parent("ShellSense will start with Windows." if enabled
+                                else "ShellSense will no longer start with Windows.")
+        except OSError as e:
             logger.error(f"Failed to toggle startup: {e}")
+            self._notify_parent("Windows did not allow this change.")
+
+    def _on_hotkey_changed(self, name: str):
+        from shellsense.core.preferences import set_pref
+        set_pref("hotkey", name)
+        self.hotkey_changed.emit(name)
 
     def _export_backup(self):
         f, _ = QFileDialog.getSaveFileName(self, "Export ShellSense Backup", "shellsense_backup.json", "JSON Files (*.json)")

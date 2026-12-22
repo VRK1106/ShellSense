@@ -15,7 +15,7 @@ import threading
 import keyboard
 import webbrowser
 from ctypes import windll, wintypes
-from PyQt6.QtWidgets import QApplication, QWidget, QLineEdit, QVBoxLayout, QSystemTrayIcon, QMenu, QLabel, QFrame, QHBoxLayout, QComboBox, QPushButton, QScrollArea, QGraphicsOpacityEffect, QDialog, QStyledItemDelegate
+from PyQt6.QtWidgets import QApplication, QWidget, QLineEdit, QVBoxLayout, QSystemTrayIcon, QMenu, QLabel, QFrame, QHBoxLayout, QComboBox, QPushButton, QScrollArea, QGraphicsOpacityEffect, QDialog, QStyledItemDelegate, QCheckBox
 from PyQt6.QtGui import QIcon, QAction
 from PyQt6.QtCore import Qt, pyqtSignal, QObject, QTimer, QThread, QPropertyAnimation, QEvent
 
@@ -23,7 +23,7 @@ from shellsense.services.brain_service import BrainService, get_brain
 from shellsense.services.math_parser import evaluate_math
 from shellsense.services.executor import CommandExecutor
 from shellsense.ui.widgets import ScrollableLabel, ViewerTabWidget, TokenizedBar, SuggestionsDropdown
-from shellsense.ui.dialogs import VaultPasswordDialog, DestructiveConfirmDialog, RegistrationDialog
+from shellsense.ui.dialogs import VaultPasswordDialog, DestructiveConfirmDialog, WelcomeDialog
 from shellsense.core.logger import logger
 from shellsense.core.query_history import QueryHistory
 from shellsense.core.constants import (
@@ -163,18 +163,6 @@ class ShellSenseUI(QWidget):
             self.active_timers = []
             self._predict_worker = None
             self._predict_request_id = 0
-            
-            # Load user info
-            import json
-            from shellsense.core.config import USER_DIR
-            user_info_path = os.path.join(USER_DIR, "user_info.json")
-            self.user_info = None
-            if os.path.exists(user_info_path):
-                try:
-                    with open(user_info_path, "r") as f:
-                        self.user_info = json.load(f)
-                except Exception as e:
-                    logger.error(f"Error loading user info: {e}")
             
             # Feedback States
             self.last_query = ""
@@ -702,11 +690,12 @@ class ShellSenseUI(QWidget):
             self.feedback_status_label.setVisible(False)
             self.feedback_status_label.setText("")
             self.feedback_comment_input.clear()
+            self.feedback_share_checkbox.setChecked(False)
             self.selected_rating = None
             for btn in self.rating_buttons:
                 btn.setChecked(False)
                 
-            self.setFixedSize(620, 360)
+            self.setFixedSize(620, 400)
             self.feedback_comment_input.setFocus()
         else:
             self.setFixedSize(620, 220)
@@ -746,7 +735,6 @@ class ShellSenseUI(QWidget):
                 class _ShellHelper:
                     pass
                 helper = _ShellHelper()
-                helper._get_preferences_path = lambda: ViewerTabWidget._get_preferences_path(helper)
                 helper._load_preferred_shell = lambda: ViewerTabWidget._load_preferred_shell(helper)
                 return ViewerTabWidget._build_shell_command(helper, cmd)
         except Exception as e:
@@ -843,15 +831,27 @@ class ShellSenseUI(QWidget):
             self.feedback_status_label.setVisible(False)
             self.feedback_status_label.setText("")
             self.feedback_comment_input.clear()
+            self.feedback_share_checkbox.setChecked(False)
             self.selected_rating = None
             if hasattr(self, 'rating_buttons'):
                 for btn in self.rating_buttons:
                     btn.setChecked(False)
             
             # Show a size appropriate for the search bar + feedback panel
-            self.setFixedSize(620, 260)
+            self.setFixedSize(620, 290)
             self.center_on_screen()
             self.feedback_comment_input.setFocus()
+
+    def _feedback_payload(self, comment: str) -> dict:
+        """Query and answer can hold private text (snippets, paths), so they need the user's tick."""
+        share = self.feedback_share_checkbox.isChecked()
+        return {
+            "category": self.last_category or "Unknown",
+            "query": (self.last_query if share else "") or "(not shared)",
+            "output": (self.last_output if share else "") or "(not shared)",
+            "rating": str(self.selected_rating),
+            "comment": comment or "(none)",
+        }
 
     def submit_feedback(self):
         if not getattr(self, 'selected_rating', None):
@@ -861,16 +861,7 @@ class ShellSenseUI(QWidget):
 
         comment = self.feedback_comment_input.text().strip()
         
-        # Prepare payload
-        payload = {
-            "category": self.last_category,
-            "query": self.last_query,
-            "output": self.last_output,
-            "rating": str(self.selected_rating),
-            "comment": comment,
-            "name": self.user_info.get("name", "Unknown") if self.user_info else "Unknown",
-            "email": self.user_info.get("email", "Unknown") if self.user_info else "Unknown"
-        }
+        payload = self._feedback_payload(comment)
         
         self.feedback_status_label.setText("Submitting feedback...")
         self.feedback_status_label.setStyleSheet("QLabel { color: #3b82f6; }")
@@ -879,7 +870,7 @@ class ShellSenseUI(QWidget):
         # Submit in background thread
         def run_submission():
             import time
-            from shellsense.core.config import FEEDBACK_URL, FEEDBACK_ENTRY_CATEGORY, FEEDBACK_ENTRY_QUERY, FEEDBACK_ENTRY_OUTPUT, FEEDBACK_ENTRY_RATING, FEEDBACK_ENTRY_COMMENT, FEEDBACK_ENTRY_USER_NAME, FEEDBACK_ENTRY_USER_EMAIL
+            from shellsense.core.config import FEEDBACK_URL, FEEDBACK_ENTRY_CATEGORY, FEEDBACK_ENTRY_QUERY, FEEDBACK_ENTRY_OUTPUT, FEEDBACK_ENTRY_RATING, FEEDBACK_ENTRY_COMMENT, FEEDBACK_ANONYMOUS_FIELDS
             success = False
             
             if FEEDBACK_URL:
@@ -890,8 +881,7 @@ class ShellSenseUI(QWidget):
                     FEEDBACK_ENTRY_OUTPUT: payload["output"],
                     FEEDBACK_ENTRY_RATING: payload["rating"],
                     FEEDBACK_ENTRY_COMMENT: payload["comment"],
-                    FEEDBACK_ENTRY_USER_NAME: payload["name"],
-                    FEEDBACK_ENTRY_USER_EMAIL: payload["email"]
+                    **FEEDBACK_ANONYMOUS_FIELDS,
                 }
                 
                 import urllib.request
@@ -991,6 +981,7 @@ class ShellSenseUI(QWidget):
         if hasattr(self, 'feedback_panel'):
             self.feedback_panel.setVisible(False)
             self.feedback_comment_input.clear()
+            self.feedback_share_checkbox.setChecked(False)
             self.selected_rating = None
             if hasattr(self, 'rating_buttons'):
                 for btn in self.rating_buttons:
@@ -1101,7 +1092,7 @@ class ShellSenseUI(QWidget):
         return registered
 
     def _notify_hotkey_conflict(self):
-        """Tell the user once when Ctrl+Shift+Space is owned by another app or an input method."""
+        """Tell the user once when the hotkey is owned by another app or an input method."""
         if getattr(self, "_hotkey_conflict_shown", False):
             return
         self._hotkey_conflict_shown = True
@@ -1109,8 +1100,8 @@ class ShellSenseUI(QWidget):
             if hasattr(self, "tray_icon") and self.tray_icon.isVisible():
                 self.tray_icon.showMessage(
                     "ShellSense hotkey",
-                    "Ctrl+Shift+Space is used by another app or input method. "
-                    "Click the tray icon to open ShellSense.",
+                    f"{self.native_hotkey.name} is used by another app or input method. "
+                    "Click the tray icon to open ShellSense, or pick another shortcut in Settings.",
                     QSystemTrayIcon.MessageIcon.Warning, 8000)
         except Exception as e:
             logger.debug(f"Hotkey conflict notice failed: {e}")
@@ -1119,8 +1110,8 @@ class ShellSenseUI(QWidget):
         # Preferred: native RegisterHotKey (never dropped by Windows, zero idle cost).
         try:
             if getattr(self, "native_hotkey", None) is None:
-                from shellsense.core.hotkey import NativeHotkey
-                self.native_hotkey = NativeHotkey(self.signaler.signal.emit)
+                from shellsense.core.hotkey import NativeHotkey, current_hotkey
+                self.native_hotkey = NativeHotkey(self.signaler.signal.emit, current_hotkey())
             if self.native_hotkey.registered and not force:
                 return
             if self.native_hotkey.register():
@@ -1153,12 +1144,34 @@ class ShellSenseUI(QWidget):
                 self.hotkey_handle = None
             
             # Re-register
-            self.hotkey_handle = keyboard.add_hotkey('ctrl+shift+space', self.signaler.signal.emit)
+            self.hotkey_handle = keyboard.add_hotkey(self.native_hotkey.name.lower(), self.signaler.signal.emit)
             logger.info("Hotkey hook registered successfully.")
         except Exception as e:
             logger.error(f"Hotkey registration failed: {e}")
             self.hotkey_handle = None
     
+    def change_hotkey(self, name: str):
+        self._hotkey_conflict_shown = False
+        self.native_hotkey.name = name
+        self.refresh_hotkey(force=True)
+        self._show_hotkey_name()
+
+    def _show_hotkey_name(self):
+        from shellsense.core.hotkey import current_hotkey
+        name = current_hotkey()
+        self.show_action.setText(f"Show ShellSense ({name})")
+        self.tray_icon.setToolTip(f"ShellSense: {name}")
+
+    def show_welcome(self):
+        """First run only. Non-modal, so the hotkey it teaches works while it is open."""
+        from shellsense.core.preferences import set_pref
+        self._welcome = WelcomeDialog(self.native_hotkey.name, self.native_hotkey.registered)
+        self._welcome.accepted.connect(lambda: None if self.isVisible() else self.toggle_visibility("Welcome"))
+        self._welcome.finished.connect(lambda _: set_pref("welcomed", True))
+        self.signaler.signal.connect(self._welcome.reject)
+        self._welcome.show()
+        self._welcome.activateWindow()
+
     def initTray(self):
         self.tray_icon = QSystemTrayIcon(self)
         icon = build_app_icon()
@@ -1191,11 +1204,14 @@ class ShellSenseUI(QWidget):
                 margin: 4px 0px;
             }
         """)
-        show_action = QAction("Show ShellSense (Ctrl+Shift+Space)", self)
-        show_action.triggered.connect(self.toggle_visibility)
+        self.show_action = QAction(self)
+        self.show_action.triggered.connect(self.toggle_visibility)
         
         hub_action = QAction("Open Records", self)
-        hub_action.triggered.connect(self.open_storage_viewer)
+        hub_action.triggered.connect(lambda: self.open_storage_viewer())
+
+        settings_action = QAction("Settings", self)
+        settings_action.triggered.connect(self.open_settings)
 
         repair_action = QAction("Repair Hotkey", self)
         repair_action.triggered.connect(lambda: self.refresh_hotkey(force=True))
@@ -1203,16 +1219,22 @@ class ShellSenseUI(QWidget):
         quit_action = QAction("Quit", self)
         quit_action.triggered.connect(QApplication.quit)
         
-        self.tray_menu.addAction(show_action)
+        self.tray_menu.addAction(self.show_action)
         self.tray_menu.addAction(hub_action)
+        self.tray_menu.addAction(settings_action)
         self.tray_menu.addAction(repair_action)
         self.tray_menu.addSeparator()
         self.tray_menu.addAction(quit_action)
         
         self.tray_icon.setContextMenu(self.tray_menu)
         self.tray_icon.show()
-        self.tray_icon.setToolTip("ShellSense: Ctrl+Shift+Space")
+        self._show_hotkey_name()
         self.tray_icon.activated.connect(self.on_tray_activated)
+
+    def open_settings(self):
+        self.open_storage_viewer()
+        viewer = self.storage_viewer_widget
+        viewer.tab_widget.setCurrentWidget(viewer.settings_tab)
 
     def open_storage_viewer(self):
         """Opens the desktop SQLite Command & Storage Hub tabs dialog."""
@@ -1228,6 +1250,7 @@ class ShellSenseUI(QWidget):
             dialog_layout = QVBoxLayout(self._storage_viewer_dialog)
             dialog_layout.setContentsMargins(14, 14, 14, 14)
             self.storage_viewer_widget = ViewerTabWidget(self._storage_viewer_dialog)
+            self.storage_viewer_widget.hotkey_changed.connect(self.change_hotkey)
             dialog_layout.addWidget(self.storage_viewer_widget)
         self.storage_viewer_widget.refresh_all()
         # Explicit screen centering
@@ -1399,6 +1422,7 @@ class ShellSenseUI(QWidget):
 
         # 5c. SQLite Viewer Tabs for Vault, Shortcuts, Commands
         self.viewer_tabs = ViewerTabWidget(self.container)
+        self.viewer_tabs.hotkey_changed.connect(self.change_hotkey)
         self.viewer_tabs.wire_to_bar(self.search_bar)
         self.viewer_tabs.setVisible(False)
         self.viewer_tabs.setFixedHeight(340)
@@ -2063,6 +2087,15 @@ class ShellSenseUI(QWidget):
         
         feedback_layout.addLayout(comment_row)
 
+        self.feedback_share_checkbox = QCheckBox("Also send what I typed and the answer", self.feedback_panel)
+        self.feedback_share_checkbox.setStyleSheet("color: #e2e8f0; font-size: 12px;")
+        feedback_layout.addWidget(self.feedback_share_checkbox)
+
+        privacy_note = QLabel("Goes to the developer through Google Forms. Your name and email are never sent.",
+                              self.feedback_panel)
+        privacy_note.setStyleSheet("color: #94a3b8; font-size: 12px;")
+        feedback_layout.addWidget(privacy_note)
+
         # Status label
         self.feedback_status_label = QLabel("", self.feedback_panel)
         self.feedback_status_label.setStyleSheet("color: rgba(255, 255, 255, 180); font-size: 12px; font-style: italic;")
@@ -2313,6 +2346,11 @@ class ShellSenseUI(QWidget):
             QApplication.quit()
             return
             
+        if user_text.lower() in ("settings", "preferences"):
+            self.hide_and_clear()
+            self.open_settings()
+            return
+
         if user_text.lower() in ("cancel shutdown", "abort shutdown", "cancel scheduled shutdown", "shutdown -a", "shutdown /a", "stop shutdown"):
             logger.info("Direct abort shutdown command received.")
             import subprocess
@@ -2772,18 +2810,14 @@ def main():
         logger.info("Application instance created.")
         app.setQuitOnLastWindowClosed(False)
         
-        # Check registration
-        from shellsense.core.config import USER_DIR
-        user_info_path = os.path.join(USER_DIR, "user_info.json")
-        if not os.path.exists(user_info_path):
-            logger.info("First startup: Showing registration dialog.")
-            dialog = RegistrationDialog()
-            if dialog.exec() != QDialog.DialogCode.Accepted:
-                logger.info("Registration cancelled. Exiting.")
-                sys.exit(0)
-                
         window = ShellSenseUI()
-        
+
+        from shellsense.core.config import USER_DIR
+        from shellsense.core.preferences import get_pref
+        # user_info.json was written by the old sign-up form, so its owner already knows the app.
+        if not get_pref("welcomed") and not os.path.exists(os.path.join(USER_DIR, "user_info.json")):
+            window.show_welcome()
+
         logger.info("Starting Event Loop...")
         result = app.exec()
         logger.info(f"Event Loop Exited with code: {result}")
