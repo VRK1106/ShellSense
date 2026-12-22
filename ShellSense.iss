@@ -1,6 +1,6 @@
 [Setup]
 AppName=ShellSense
-AppVersion=1.6.0
+AppVersion=1.6.1
 DefaultDirName={localappdata}\Programs\ShellSense
 DefaultGroupName=ShellSense
 SetupIconFile=assets\shellsense.ico
@@ -10,7 +10,7 @@ AppMutex=ShellSense_Application_Mutex
 Compression=lzma2/max
 SolidCompression=yes
 OutputDir=dist
-OutputBaseFilename=ShellSense_Setup_v1.6.0
+OutputBaseFilename=ShellSense_Setup_v1.6.1
 
 [InstallDelete]
 ; Libraries an older version shipped and this one does not. User data never lives here.
