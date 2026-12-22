@@ -57,10 +57,32 @@ a = Analysis(
         'keras',
         'h5py',
         'pandas',   # training-only, not needed at runtime
+        # Pulled in by hooks when present on the build PC; the app never imports them.
+        'pyarrow',
+        'PIL',
+        'tkinter',
+        'zmq',
+        'tornado',
+        'aiohttp',
+        'psutil',
+        'pythonnet',
+        'clr_loader',
+        'yaml',
+        'watchfiles',
+        'pyreadline3',
+        'Pythonwin',
+        'win32ui',
+        'setuptools',
+        'pkg_resources',
     ],
     noarchive=False,
     optimize=0,
 )
+# Widgets-only app: no Qt software OpenGL, PDF or translations.
+_UNUSED_QT = ('opengl32sw.dll', 'Qt6Pdf.dll', 'qpdf.dll')
+a.binaries = [b for b in a.binaries if os.path.basename(b[0]) not in _UNUSED_QT]
+a.datas = [d for d in a.datas if not d[0].replace('\\', '/').startswith('PyQt6/Qt6/translations/')]
+
 pyz = PYZ(a.pure)
 
 exe = EXE(

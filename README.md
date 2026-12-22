@@ -2,10 +2,10 @@
 
 A keyboard-first command palette for Windows 10/11. Press a hotkey, type, get an answer, press Enter to copy it.
 
-![ShellSense v1.5.1](https://img.shields.io/badge/ShellSense-v1.5.1-blueviolet)
+![ShellSense v1.6.0](https://img.shields.io/badge/ShellSense-v1.6.0-blueviolet)
 ![Platform: Windows](https://img.shields.io/badge/Platform-Windows-0078D6)
 ![UI: PyQt6](https://img.shields.io/badge/UI-PyQt6-41CD52)
-![License: MIT](https://img.shields.io/badge/License-MIT-green)
+![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-green)
 
 <p align="center">
   <img src="widget_render.png" alt="ShellSense command bar" width="600">
@@ -34,7 +34,7 @@ Bare category words (`length`, `timer`, `translate`) open a small input panel in
 
 | Key | Action |
 |---|---|
-| `Ctrl+Shift+Space` | Show or hide the bar |
+| `Ctrl+Shift+Space` | Show or hide the bar (change it in Settings) |
 | `Enter` | Run; on an empty bar, copy the last result and close |
 | `Up` / `Down` (empty bar) | Recall earlier queries |
 | `Tab` (empty bar) | Accept the suggested example shown as a placeholder |
@@ -42,7 +42,9 @@ Bare category words (`length`, `timer`, `translate`) open a small input panel in
 
 ## Install
 
-**From a release:** download the latest build from the [Releases page](https://github.com/VRK1106/ShellSense/releases), extract it, and run `run.bat`.
+**For most people:** download the newest `ShellSense_Setup_v….exe` from the [Releases page](https://github.com/VRK1106/ShellSense/releases) and run it. Python is not needed, and neither is an administrator password or an account.
+
+The installer is not code-signed yet, so Windows SmartScreen may show "Windows protected your PC".
 
 **From source:**
 
@@ -61,21 +63,20 @@ powershell -ExecutionPolicy Bypass -File .\create_shortcut.ps1
 
 ## Your own shortcuts and snippets
 
-`file_shortcuts.json` maps a short name to a file or folder; `snippets.json` maps a name to text.
+Right-click the tray icon and choose **Open Records** to add file shortcuts, text snippets and commands. Then use `open resume`, `copy path resume`, `copy file resume` or `copy email`.
 
-```json
-{ "resume": "C:\\Users\\You\\Documents\\Resume.pdf" }
-```
-
-```json
-{ "email": "you@example.com" }
-```
-
-Then use `open resume`, `copy path resume`, `copy file resume` or `copy email`.
+Type `settings` in the bar to change the keyboard shortcut, start ShellSense with Windows, or export a backup.
 
 ## Privacy
 
-Cloud sync is off by default. Set `SHELLSENSE_CLOUD_SYNC=1` to opt in. Live currency rates are the only routine network use.
+There is no account, and your records stay on your PC. ShellSense uses the internet only for:
+
+| When | What is sent | Where |
+|---|---|---|
+| Currency rates are over a day old | Nothing about you | open.er-api.com |
+| You translate a phrase the app does not know | The phrase and the languages | mymemory.translated.net |
+| You press Submit in Feedback | Rating, comment and result type. What you typed and the answer only if you tick the box. Never your name or email. | Google Forms |
+| You turn on cloud sync with `SHELLSENSE_CLOUD_SYNC=1` and your own Firebase key (off by default) | Your records | Your Firebase project |
 
 ## Tests
 
@@ -86,8 +87,8 @@ python -m pytest -q tests
 
 ## Other components
 
-The repository also holds a local web dashboard, an encrypted snippet vault and an experimental ML natural-language-to-command model. They are not the focus of the palette and are kept out of the default startup path. Research papers and experiment scripts live in `research/`.
+The repository also holds a local web dashboard, an encrypted snippet vault and an experimental ML natural-language-to-command model. They are not the focus of the palette and are kept out of the default startup path. Research papers and experiment scripts live in `research/`. The training scripts also need `pip install pandas`.
 
 ## License
 
-MIT. See `LICENSE`.
+GPL-3.0. See `LICENSE`.

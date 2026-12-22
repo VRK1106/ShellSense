@@ -1,18 +1,24 @@
 [Setup]
 AppName=ShellSense
-AppVersion=1.5.1
+AppVersion=1.6.0
 DefaultDirName={localappdata}\Programs\ShellSense
 DefaultGroupName=ShellSense
 SetupIconFile=assets\shellsense.ico
 UninstallDisplayIcon={app}\ShellSense.exe
 PrivilegesRequired=lowest
-Compression=lzma2/fast
+AppMutex=ShellSense_Application_Mutex
+Compression=lzma2/max
 SolidCompression=yes
 OutputDir=dist
-OutputBaseFilename=ShellSense_Setup_v1.5.1
+OutputBaseFilename=ShellSense_Setup_v1.6.0
 
 [Files]
 Source: "dist\ShellSense\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+
+[Registry]
+; The Settings screen can add this value; remove it on uninstall.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "ShellSense"; Flags: uninsdeletevalue dontcreatekey
 
 [Icons]
 Name: "{group}\ShellSense"; Filename: "{app}\ShellSense.exe"
