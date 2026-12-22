@@ -27,7 +27,7 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 [Icons]
 Name: "{group}\ShellSense"; Filename: "{app}\ShellSense.exe"
 Name: "{userdesktop}\ShellSense"; Filename: "{app}\ShellSense.exe"; Tasks: desktopicon
-Name: "{userstartup}\ShellSense"; Filename: "{app}\ShellSense.exe"; Tasks: startup
+Name: "{userstartup}\ShellSense"; Filename: "{app}\ShellSense.exe"; Parameters: "--background"; Tasks: startup
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop icon"; GroupDescription: "Additional icons:"

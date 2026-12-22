@@ -74,7 +74,7 @@ def test_unlock_is_confirmed_on_the_row(records, monkeypatch):
     from PyQt6.QtWidgets import QDialog
     from shellsense.ui import dialogs
     widget, db = records
-    db.save_entry("vault", "github", "s3cret", sync_json=False)
+    db.save_entry("vault", "github", "ENC:GCM:x", sync_json=False)
     widget.refresh_vault()
 
     class Unlocked:

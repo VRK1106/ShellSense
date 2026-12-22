@@ -32,9 +32,9 @@ if ($Startup) {
     $RunKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
     $PythonwCmd = (Get-Command pythonw.exe -ErrorAction SilentlyContinue)
     $PythonwPath = if ($PythonwCmd) { $PythonwCmd.Source } else { "pythonw.exe" }
-    Set-ItemProperty -Path $RunKey -Name "ShellSense" -Value "`"$PythonwPath`" `"$MainScript`""
+    Set-ItemProperty -Path $RunKey -Name "ShellSense" -Value "`"$PythonwPath`" `"$MainScript`" --background"
 }
 
 Write-Host "✅ ShellSense shortcut updated on your Desktop!" -ForegroundColor Green
 if ($Startup) { Write-Host "✅ ShellSense configured for Windows startup (Registry Run key)!" -ForegroundColor Green }
-Write-Host "💡 Note: The app will start in the background. Look for the search icon in your System Tray (bottom right)!" -ForegroundColor Cyan
+Write-Host "💡 Note: Open the desktop icon to show the bar. ShellSense also has an icon in your System Tray (bottom right)." -ForegroundColor Cyan

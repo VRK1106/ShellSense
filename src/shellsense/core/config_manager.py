@@ -245,12 +245,7 @@ class ConfigManager:
 
     @classmethod
     def get_snippets(cls):
-        default_snippets = {
-            "clear_temp_ps": "Remove-Item -Path $env:TEMP\\* -Recurse -Force -ErrorAction SilentlyContinue",
-            "flush_dns": "ipconfig /flushdns",
-            "reset_network": "netsh winsock reset"
-        }
-        return cls.read_data(SNIPPETS_PATH, "config_snippets", default_data=default_snippets)
+        return cls.read_data(SNIPPETS_PATH, "config_snippets")
 
     @classmethod
     def update_snippets(cls, data, sync_sqlite=True):
@@ -270,13 +265,7 @@ class ConfigManager:
 
     @classmethod
     def get_shortcuts(cls):
-        default_shortcuts = {
-            "wifi_settings": "ms-settings:network-wifi",
-            "display_settings": "ms-settings:display",
-            "task_manager": "taskmgr.exe",
-            "control_panel": "control"
-        }
-        return cls.read_data(FILE_SHORTCUTS_PATH, "config_shortcuts", default_data=default_shortcuts)
+        return cls.read_data(FILE_SHORTCUTS_PATH, "config_shortcuts")
 
     @classmethod
     def update_shortcuts(cls, data, sync_sqlite=True):
@@ -296,13 +285,7 @@ class ConfigManager:
 
     @classmethod
     def get_commands(cls):
-        default_commands = {
-            "clear_temp": "del /q/f/s %TEMP%\\*",
-            "wifi_profiles": "netsh wlan show profiles",
-            "system_info": "systeminfo",
-            "restart_explorer": "taskkill /f /im explorer.exe & start explorer.exe"
-        }
-        return cls.read_data(COMMANDS_PATH, "config_commands", default_data=default_commands)
+        return cls.read_data(COMMANDS_PATH, "config_commands")
 
     @classmethod
     def update_commands(cls, data, sync_sqlite=True):

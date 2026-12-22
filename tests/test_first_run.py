@@ -72,9 +72,25 @@ def test_fallback_hook_understands_every_hotkey_name():
         keyboard.parse_hotkey(name.lower())
 
 
-def test_installed_app_starts_without_a_script_argument(monkeypatch):
+def test_start_with_windows_runs_the_installed_app_in_the_background(monkeypatch):
     monkeypatch.setattr(startup.sys, "frozen", True, raising=False)
-    assert startup.launch_command().endswith('.exe"') and "main.py" not in startup.launch_command()
+    assert startup.launch_command().endswith('.exe" --background') and "main.py" not in startup.launch_command()
+
+
+@pytest.mark.parametrize("ours", [True, False])
+def test_old_start_with_windows_value_gets_the_background_flag(monkeypatch, ours):
+    import winreg
+    key_path = r"Software\ShellSenseTest"
+    monkeypatch.setattr(startup, "RUN_KEY", key_path)
+    old = startup._app_command().swapcase() if ours else '"C:\\Other\\ShellSense.exe"'
+    try:
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key_path) as key:
+            winreg.SetValueEx(key, startup.VALUE_NAME, 0, winreg.REG_SZ, old)
+        startup.upgrade_run_value()
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path) as key:
+            assert winreg.QueryValueEx(key, startup.VALUE_NAME)[0] == (startup.launch_command() if ours else old)
+    finally:
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key_path)
 
 
 @pytest.mark.parametrize("text, seconds, words", [

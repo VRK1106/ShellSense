@@ -2,9 +2,10 @@ import threading
 from typing import Optional
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QFrame, QLabel, QLineEdit, QHBoxLayout, 
-    QPushButton, QApplication, QFileDialog, QComboBox, QCheckBox
+    QPushButton, QApplication, QFileDialog, QComboBox, QCheckBox, QPlainTextEdit
 )
 from PyQt6.QtCore import Qt, QThread, pyqtSignal, QTimer, QEvent
+from shellsense.services import records
 from shellsense.services.vault_service import VaultService
 from shellsense.core.logger import logger
 
@@ -18,6 +19,52 @@ def center_widget_on_screen(widget):
         x = (geom.width() - widget.width()) // 2
         y = (geom.height() - widget.height()) // 2
         widget.move(x, y)
+
+class SaveRecordMixin:
+    """Shared by the add/edit dialogs: nothing saved is ever replaced without a second press.
+
+    Needs self.error_lbl and self.save_btn, and calls _watch_name once with the name field.
+    """
+
+    def _watch_name(self, field: QLineEdit):
+        self._warned = set()
+        self._save_label = self.save_btn.text()
+        field.textChanged.connect(self._forget_warnings)
+
+    def _forget_warnings(self):
+        self._warned.clear()
+        self.save_btn.setText(self._save_label)
+        self.error_lbl.hide()
+
+    def _warn_once(self, warning: str, button: str) -> bool:
+        """Show the warning; True once the user pressed the button again for the same name."""
+        if warning in self._warned:
+            return True
+        self._warned.add(warning)
+        self.save_btn.setText(button)
+        self._show_error(warning)
+        return False
+
+    def _show_error(self, text: str):
+        self.error_lbl.setText(text)
+        self.error_lbl.show()
+
+    def _store(self, kind: str, name: str, value: str, original: str = "") -> bool:
+        """Save the record, after a warning if the name is taken. False leaves the dialog open."""
+        existing = records.find_existing(kind, name, ignore=original)
+        if existing:
+            saved, is_password = existing
+            if kind == records.SNIPPET and is_password:
+                self._show_error(f"A password is already called “{saved}”. Choose another name.")
+                return False
+            if not self._warn_once(f"“{saved}” already exists. Press Replace to overwrite it.", "Replace"):
+                return False
+        if not records.save_record(kind, name, value, replaces=(original, existing[0] if existing else "")):
+            self._show_error("Could not save. Try again.")
+            return False
+        self.saved_name = name
+        return True
+
 
 class VaultPasswordDialog(QDialog):
     def __init__(self, key_name: str, enc_val: str, parent=None):
@@ -268,6 +315,9 @@ class DestructiveConfirmDialog(QDialog):
 
 class WelcomeDialog(QDialog):
     """Shown once on a new install. Asks for nothing; closing it any way is fine."""
+    # 'Try it now' opens the bar with the first one typed.
+    EXAMPLES = (("18% gst on 2499", "calculate"), ("10:30 am est to ist", "convert time zones, units or money"),
+                ("timer 25 min study", "set a timer"), ("open downloads", "open a folder or app"))
 
     def __init__(self, hotkey: str, hotkey_ok: bool = True, parent=None):
         super().__init__(parent)
@@ -322,12 +372,15 @@ class WelcomeDialog(QDialog):
 
         examples = QLabel(
             "<table cellspacing='0' cellpadding='4'>"
-            "<tr><td><code>15% of 80</code></td><td style='color:#94a3b8'>calculate</td></tr>"
-            "<tr><td><code>10 miles to km</code></td><td style='color:#94a3b8'>convert units, money or time zones</td></tr>"
-            "<tr><td><code>timer 5 min tea</code></td><td style='color:#94a3b8'>set a timer</td></tr>"
-            "<tr><td><code>open notepad</code></td><td style='color:#94a3b8'>open an app or folder</td></tr>"
-            "</table>", container)
+            + "".join(f"<tr><td><code>{example}</code></td><td style='color:#94a3b8'>{what}</td></tr>"
+                      for example, what in self.EXAMPLES)
+            + "</table>", container)
         inner.addWidget(examples)
+
+        pin_tip = QLabel("For one-click access: open Start, right-click <b>ShellSense</b>, choose "
+                         "<b>Pin to taskbar</b>. On Windows 11 it may be under <b>More</b>.", container)
+        pin_tip.setWordWrap(True)
+        inner.addWidget(pin_tip)
 
         self.startup_checkbox = QCheckBox("Start ShellSense with Windows", container)
         from shellsense.core import startup
@@ -442,14 +495,136 @@ class ConfirmDeleteDialog(QDialog):
         self.center_on_screen()
 
 
-class VaultItemEditDialog(QDialog):
-    def __init__(self, key_name: str = "", is_edit: bool = False, parent=None, secret_value: str = "", save_to_db: bool = True):
+class SnippetItemEditDialog(SaveRecordMixin, QDialog):
+    """Plain text the user copies often. Not encrypted, so it says so for names that look secret."""
+
+    def __init__(self, name: str = "", value: str = "", is_edit: bool = False, parent=None):
+        super().__init__(parent)
+        self.orig_name = name if is_edit else ""
+        self.saved_name = ""
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog | Qt.WindowType.WindowStaysOnTopHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setFixedSize(440, 330)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        container = QFrame(self)
+        container.setObjectName("Container")
+        container.setStyleSheet("""
+            QFrame#Container {
+                background: #0f172a;
+                border: 1px solid rgba(59, 130, 246, 0.6);
+                border-radius: 12px;
+            }
+            QLabel { color: #94a3b8; font-size: 12px; font-weight: 600; }
+            QLineEdit, QPlainTextEdit {
+                background: #1a1d27;
+                color: #ffffff;
+                border: 1px solid #475569;
+                border-radius: 6px;
+                padding: 7px 10px;
+                font-size: 13px;
+            }
+            QLineEdit:focus, QPlainTextEdit:focus { border-color: #3b82f6; }
+            QPushButton {
+                background: #334155;
+                color: #e2e8f0;
+                border: 1px solid transparent;
+                border-radius: 6px;
+                padding: 7px 16px;
+                font-weight: 500;
+            }
+            QPushButton:hover { background: #475569; }
+            QPushButton#Save { background: #2563eb; color: #ffffff; font-weight: bold; }
+            QPushButton#Save:hover { background: #1d4ed8; }
+            QPushButton:focus { border-color: #93c5fd; }
+        """)
+        inner = QVBoxLayout(container)
+        inner.setContentsMargins(20, 18, 20, 18)
+        inner.setSpacing(8)
+
+        title = QLabel("Edit snippet" if is_edit else "Save a snippet", container)
+        title.setStyleSheet("color: #93c5fd; font-size: 15px; font-weight: bold;")
+        inner.addWidget(title)
+
+        name_label = QLabel("Name", container)
+        self.name_input = QLineEdit(name, container)
+        self.name_input.setPlaceholderText("email")
+        name_label.setBuddy(self.name_input)
+        inner.addWidget(name_label)
+        inner.addWidget(self.name_input)
+
+        value_label = QLabel("Text", container)
+        self.value_input = QPlainTextEdit(value, container)
+        self.value_input.setPlaceholderText("me@example.com")
+        self.value_input.setTabChangesFocus(True)
+        value_label.setBuddy(self.value_input)
+        inner.addWidget(value_label)
+        inner.addWidget(self.value_input, stretch=1)
+
+        self.error_lbl = QLabel("", container)
+        self.error_lbl.setTextFormat(Qt.TextFormat.PlainText)
+        self.error_lbl.setWordWrap(True)
+        self.error_lbl.setStyleSheet("color: #fbbf24; font-size: 12px; font-weight: normal;")
+        self.error_lbl.hide()
+        inner.addWidget(self.error_lbl)
+
+        buttons = QHBoxLayout()
+        buttons.setSpacing(8)
+        cancel_btn = QPushButton("Cancel", container)
+        cancel_btn.setAutoDefault(False)
+        cancel_btn.clicked.connect(self.reject)
+        self.save_btn = QPushButton("Save", container)
+        self.save_btn.setObjectName("Save")
+        self.save_btn.setDefault(True)
+        self.save_btn.clicked.connect(self.save)
+        buttons.addStretch()
+        buttons.addWidget(cancel_btn)
+        buttons.addWidget(self.save_btn)
+        inner.addLayout(buttons)
+        layout.addWidget(container)
+        self._watch_name(self.name_input)
+
+        # First empty field; when both came from the bar, Enter confirms what is shown.
+        if not name:
+            self.name_input.setFocus()
+        elif not value:
+            self.value_input.setFocus()
+        else:
+            self.save_btn.setFocus()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        center_widget_on_screen(self)
+
+    def save(self):
+        name = self.name_input.text().strip()
+        value = self.value_input.toPlainText().strip()
+        if not name or not value:
+            self._show_error("Type a name." if not name else "Type the text to save.")
+            (self.value_input if name else self.name_input).setFocus()
+            return
+        if len(value) > records.MAX_SNIPPET_CHARS:
+            self._show_error(f"This text is too long. The limit is {records.MAX_SNIPPET_CHARS:,} characters.")
+            return
+        if VaultService.is_encrypted(value):
+            self._show_error("Text that starts with “ENC:” cannot be saved as a snippet.")
+            return
+        if records.looks_secret(name) and name != self.orig_name and not self._warn_once(
+                "This looks like a password, and snippets are not encrypted. "
+                "Type add password in the bar to encrypt it, or press Save anyway.", "Save anyway"):
+            return
+        if self._store(records.SNIPPET, name, value, self.orig_name):
+            self.accept()
+
+
+class VaultItemEditDialog(SaveRecordMixin, QDialog):
+    def __init__(self, key_name: str = "", is_edit: bool = False, parent=None, secret_value: str = ""):
         super().__init__(parent)
         self.is_edit = is_edit
         self.orig_key_name = key_name
         self.key_name = key_name
         self.secret_value = secret_value
-        self.save_to_db = save_to_db
         self.encrypted_value = ""
         
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog | Qt.WindowType.WindowStaysOnTopHint)
@@ -555,7 +730,7 @@ class VaultItemEditDialog(QDialog):
         """)
         cancel_btn.clicked.connect(self.reject)
         
-        save_btn = QPushButton("Save Credential", container)
+        save_btn = self.save_btn = QPushButton("Save Credential", container)
         save_btn.setAutoDefault(False)
         save_btn.setStyleSheet("""
             QPushButton {
@@ -576,6 +751,7 @@ class VaultItemEditDialog(QDialog):
         c_layout.addLayout(btn_box)
         
         layout.addWidget(container)
+        self._watch_name(self.key_input)
 
     def _set_secrets_visible(self, visible: bool):
         mode = QLineEdit.EchoMode.Normal if visible else QLineEdit.EchoMode.Password
@@ -624,19 +800,11 @@ class VaultItemEditDialog(QDialog):
             return
         self.key_name = k
         self.encrypted_value = enc_val
-        if self.save_to_db:
-            from shellsense.core.db import DatabaseManager
-            db = DatabaseManager.get_instance()
-            if not db.save_entry("vault", k, enc_val):
-                self.error_lbl.setText("Failed to save credential to vault.")
-                self.error_lbl.show()
-                return
-            if self.is_edit and self.orig_key_name and self.orig_key_name != k:
-                db.delete_entry("vault", self.orig_key_name)
-        self.accept()
+        if self._store(records.PASSWORD, k, enc_val, self.orig_key_name if self.is_edit else ""):
+            self.accept()
 
 
-class ShortcutItemEditDialog(QDialog):
+class ShortcutItemEditDialog(SaveRecordMixin, QDialog):
     def __init__(self, shortcut_name: str = "", file_path: str = "", is_edit: bool = False, parent=None):
         super().__init__(parent)
         self.is_edit = is_edit
@@ -759,7 +927,7 @@ class ShortcutItemEditDialog(QDialog):
         """)
         cancel_btn.clicked.connect(self.reject)
         
-        save_btn = QPushButton("Save Shortcut", container)
+        save_btn = self.save_btn = QPushButton("Save Shortcut", container)
         save_btn.setStyleSheet("""
             QPushButton {
                 background: #2563eb;
@@ -780,6 +948,12 @@ class ShortcutItemEditDialog(QDialog):
         
         layout.addWidget(container)
 
+        # Enter saves; without this it presses the first button, which opens the file picker again.
+        for btn in (browse_file_btn, browse_dir_btn, cancel_btn):
+            btn.setAutoDefault(False)
+        save_btn.setDefault(True)
+        self._watch_name(self.name_input)
+
     def browse_file(self):
         f, _ = QFileDialog.getOpenFileName(self, "Select Shortcut File")
         if f:
@@ -798,16 +972,15 @@ class ShortcutItemEditDialog(QDialog):
             self.error_lbl.show()
             return
         if not v:
+            self.browse_file()  # Enter after the name goes straight to picking the file
+            v = self.path_input.text().strip()
+        if not v:
             self.error_lbl.setText("Target file/folder path cannot be empty.")
             self.error_lbl.show()
             return
             
-        from shellsense.core.db import DatabaseManager
-        db = DatabaseManager.get_instance()
-        if self.is_edit and self.orig_name and self.orig_name != k:
-            db.delete_entry("file", self.orig_name)
-        db.save_entry("file", k, v)
-        self.accept()
+        if self._store(records.FILE, k, v, self.orig_name if self.is_edit else ""):
+            self.accept()
 
 
 class CommandAIGeneratorThread(QThread):
@@ -846,7 +1019,7 @@ class CommandAIGeneratorThread(QThread):
                 self.command_generated.emit(self.query, "", f"Error: {e}")
 
 
-class CommandItemEditDialog(QDialog):
+class CommandItemEditDialog(SaveRecordMixin, QDialog):
     def __init__(self, command_name: str = "", command_string: str = "", is_edit: bool = False, parent=None):
         super().__init__(parent)
         self.is_edit = is_edit
@@ -1018,7 +1191,7 @@ class CommandItemEditDialog(QDialog):
         """)
         cancel_btn.clicked.connect(self.reject)
         
-        save_btn = QPushButton("Save Command", container)
+        save_btn = self.save_btn = QPushButton("Save Command", container)
         save_btn.setStyleSheet("""
             QPushButton {
                 background: #2563eb;
@@ -1038,6 +1211,7 @@ class CommandItemEditDialog(QDialog):
         c_layout.addLayout(btn_box)
         
         layout.addWidget(container)
+        self._watch_name(self.name_input)
         
         # Debounce timer for live inference as user types
         self._debounce_timer = QTimer(self)
@@ -1157,10 +1331,6 @@ class CommandItemEditDialog(QDialog):
             self.error_lbl.show()
             return
             
-        from shellsense.core.db import DatabaseManager
-        db = DatabaseManager.get_instance()
-        if self.is_edit and self.orig_name and self.orig_name != k:
-            db.delete_entry("command", self.orig_name)
-        db.save_entry("command", k, v)
-        self.accept()
+        if self._store(records.COMMAND, k, v, self.orig_name if self.is_edit else ""):
+            self.accept()
 

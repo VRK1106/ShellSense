@@ -88,7 +88,7 @@ class LocalModelService:
             is_match, match_res = evaluate_math(cleaned, execute=False)
             if is_match and match_res:
                 res_str = str(match_res).strip()
-                if not any(k in res_str for k in ("Active Windows Startup", "Available Functions")):
+                if not any(k in res_str for k in ("Active Windows Startup", "<p id='help'")):
                     if res_str.startswith("Locked Snippet: "):
                         data = res_str[16:]
                         orig_key, enc_val = data.split("|", 1) if "|" in data else (data, "")

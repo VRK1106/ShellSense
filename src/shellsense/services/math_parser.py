@@ -1,8 +1,6 @@
 import ast
 import re
 import math
-import os
-import json
 from shellsense.core.logger import logger
 from shellsense.services.phrasing import normalize_math
 
@@ -238,66 +236,39 @@ def is_math_expression(expression: str) -> bool:
     # Now check if it only contains digits, dots, spaces, and basic operators
     return bool(clean_expr.strip()) and bool(re.match(r'^[0-9+\-*/().,\s^%]+$', clean_expr))
 
+HELP_MARKER = "<p id='help'"  # how the window recognises the help page; Qt needs a real tag first
+HELP_GROUPS = (
+    ("Calculate", (("15% of 80", "percentages"), ("18% gst on 2499", "tax"), ("sqrt(144)", "science"))),
+    ("Convert", (("10 miles to km", "units"), ("100 usd to eur", "money"), ("10:30 am est to ist", "time zones"),
+                 ("hex ff to binary", "number bases"), ("hello in tamil", "translation"))),
+    ("Time", (("timer 25 min study", "timer"), ("alarm 7:30 am", "alarm"), ("time in tokyo", "clock elsewhere"))),
+    ("Open", (("open notepad", "an app"), ("open downloads", "a folder"), ("open last download", "your newest file"))),
+    ("My items", (("save this", "keep the text you copied"), ("add snippet", "text you use often"),
+                  ("copy email", "copy your snippet called email"), ("add file", "link a file, then open it by name"),
+                  ("add password", "kept encrypted"))),
+    ("This PC", (("show startup apps", "what starts with Windows"), ("clean temp files", "asks first"),
+                 ("lock screen", ""), ("shutdown in 1 hour", "asks first"), ("settings", "shortcut, startup, backup"))),
+)
+HELP_EXAMPLES = tuple(example for _, rows in HELP_GROUPS for example, _ in rows)
+
+
 def evaluate_help(query: str):
-    q = query.lower().strip()
-    if q in ('help', 'commands', 'functions', '?', 'list'):
-        snippets = load_snippets()
-        snippet_keys = ", ".join(f"<code>{k}</code>" for k in snippets.keys()) if snippets else "None"
-        from shellsense.services.file_shortcuts_parser import load_file_shortcuts
-        shortcuts = load_file_shortcuts()
-        shortcut_keys = ", ".join(f"<code>{k}</code>" for k in shortcuts.keys()) if shortcuts else "None"
-        help_html = (
-            "<div style='line-height: 1.6; font-family: \"Segoe UI\", \"Inter\", sans-serif; color: #e2e8f0; font-size: 14px;'>"
-            "<b style='color: #ffffff; font-size: 16px;'>Available Functions:</b> <span style='color: #94a3b8; font-size: 12px;'>(scroll for more)</span><br><br>"
-            "<span style='color: #888888;'>•</span> <b>Math & Science</b>: Evaluates standard equations (e.g. <code>15% of 80</code>, <code>sqrt(144)</code>)<br>"
-            "<span style='color: #888888;'>•</span> <b>Currency Exchange</b>: Converts currency rates (e.g. <code>100 usd to eur</code>)<br>"
-            "<span style='color: #888888;'>•</span> <b>Timezone Conversion</b>: Translates local times (e.g. <code>10:30 am est to ist</code>)<br>"
-            "<span style='color: #888888;'>•</span> <b>Unit Conversion</b>: Converts physical measurements (e.g. <code>10 miles to km</code>)<br>"
-            "<span style='color: #888888;'>•</span> <b>Number Bases</b>: Converts numerical systems (e.g. <code>hex ff to binary</code>)<br>"
-            "<span style='color: #888888;'>•</span> <b>Translation</b>: Translates words/phrases (e.g. <code>hello in tamil</code>)<br>"
-            "<span style='color: #888888;'>•</span> <b>Snippets Copy/Paste</b>: Copies predefined text keys (e.g. <code>copy email</code>)<br>"
-            "<span style='color: #888888;'>•</span> <b>File Shortcuts</b>: Opens or copies registered files (e.g. <code>open [key]</code>)<br>"
-            "<span style='color: #888888;'>•</span> <b>Alarms & Timers</b>: Manages background count downs (e.g. <code>timer 5 minutes</code>)<br>"
-            "<span style='color: #888888;'>•</span> <b>Instant File Finder</b>: Locates the most recent file (e.g. <code>open last download</code>)<br>"
-            "<span style='color: #888888;'>•</span> <b>System Cleaner & Tuning</b>: Optimizes PC and boot apps (e.g. <code>clean temp files</code>, <code>show startup apps</code>)<br>"
-            "<span style='color: #888888;'>•</span> <b>System OS Commands</b>: Controls Windows actions (e.g. <code>lock screen</code>, <code>shutdown in 1 hour</code>)<br>"
-            "<span style='color: #888888;'>•</span> <b>Settings</b>: Changes the shortcut, startup and backups (type <code>settings</code>)"
-            "</div>"
-        )
-        return True, help_html
-    return False, None
+    """The feature list. Each example links to 'fill:<index in HELP_EXAMPLES>'."""
+    if query.lower().strip() not in ('help', 'commands', 'functions', '?', 'list'):
+        return False, None
+    rows, index = [], 0
+    for title, examples in HELP_GROUPS:
+        rows.append(f"<tr><td colspan='2' style='padding-top: 8px; color: #ffffff;'><b>{title}</b></td></tr>")
+        for example, note in examples:
+            rows.append(f"<tr><td style='padding-right: 18px;'><a href='fill:{index}' style='color: #93c5fd; "
+                        f"text-decoration: none;'>{example}</a></td><td style='color: #94a3b8;'>{note}</td></tr>")
+            index += 1
+    return True, (f"{HELP_MARKER} style='color: #94a3b8; font-size: 12px; margin: 0;'>Click an example to put it in "
+                  f"the bar. Scroll for more.</p><table cellspacing='0' cellpadding='2'>{''.join(rows)}</table>")
 
 def load_snippets():
     from shellsense.core.config_manager import ConfigManager
-    snippets = ConfigManager.get_snippets()
-    if snippets:
-        return snippets
-        
-    from shellsense.core.config import SNIPPETS_PATH
-    snippets_path = SNIPPETS_PATH
-    
-    if not os.path.exists(snippets_path):
-        default_snippets = {
-            "email": "user@example.com",
-            "zoom": "https://zoom.us/j/1234567890",
-            "address": "123 Main Street, City, Country",
-            "phone": "+1-234-567-8900",
-            "link": "https://github.com/VRK1106/ShellSense"
-        }
-        try:
-            with open(snippets_path, 'w', encoding='utf-8') as f:
-                json.dump(default_snippets, f, indent=4)
-        except Exception as e:
-            logger.warning(f"Failed to write default snippets to {snippets_path}: {e}")
-            return default_snippets
-        return default_snippets
-        
-    try:
-        with open(snippets_path, 'r', encoding='utf-8') as f:
-            return json.load(f)
-    except Exception as e:
-        logger.warning(f"Failed to load snippets from {snippets_path}: {e}")
-        return {}
+    return ConfigManager.get_snippets()
 
 def evaluate_snippets(query: str):
     from shellsense.services.vault_service import VaultService

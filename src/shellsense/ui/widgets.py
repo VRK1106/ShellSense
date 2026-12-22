@@ -163,6 +163,7 @@ class ScrollableLabel(QScrollArea):
         self.label = QLabel(self)
         self.label.setWordWrap(True)
         self.setWidget(self.label)
+        self.linkActivated = self.label.linkActivated
         
     def setText(self, text):
         self.label.setText(text)
@@ -661,7 +662,6 @@ class TokenizedBar(QFrame):
                 is_edit=False,
                 parent=dialog_parent,
                 secret_value=raw_text,
-                save_to_db=False,
             )
             if dlg.exec() != QDialog.DialogCode.Accepted or not getattr(dlg, "encrypted_value", ""):
                 self._collected_data = {}
@@ -678,7 +678,6 @@ class TokenizedBar(QFrame):
                 "value": enc_val,
                 "encrypted": True,
             }
-            self.entry_saved.emit("password", final_key, enc_val)
             self.command_collected.emit(payload)
             self.transition_to(CommandState.IDLE)
 
@@ -1071,10 +1070,11 @@ class ViewerTabWidget(QFrame):
     - Add New Item button (contextual to active tab)
     - Edit Selected Item button
     - Delete Selected Item button
-    - Tab 1: Vault Passwords (vault_passwords)
+    - Tab 1: Snippets (unencrypted rows of vault_passwords)
     - Tab 2: File Shortcuts (file_shortcuts)
     - Tab 3: Terminal Commands (terminal_commands)
-    - Tab 4: Preferences & Backup (settings, shell selector, JSON export/restore)
+    - Tab 4: Passwords (encrypted rows of vault_passwords)
+    - Tab 5: Preferences & Backup (settings, shell selector, JSON export/restore)
     """
     entry_deleted = pyqtSignal(str, str) # (category, key)
     hotkey_changed = pyqtSignal(str)
@@ -1175,7 +1175,7 @@ class ViewerTabWidget(QFrame):
         toolbar_layout.setSpacing(8)
 
         self.search_filter = QLineEdit(self)
-        self.search_filter.setPlaceholderText("Search passwords")
+        self.search_filter.setPlaceholderText("Search snippets")
         self.search_filter.setClearButtonEnabled(True)
         self.search_filter.setStyleSheet("""
             QLineEdit {
@@ -1295,19 +1295,19 @@ class ViewerTabWidget(QFrame):
         # 2. Central Tab Widget
         self.tab_widget = QTabWidget(self)
 
-        # Tab 0: Vault Passwords
-        self.vault_table = self._create_table(["Name", "Status", "Modified"])
-        self.vault_table.itemActivated.connect(self._on_vault_double_clicked)
-        self.vault_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.vault_table.customContextMenuRequested.connect(self._on_vault_context_menu)
-        self.tab_widget.addTab(self.vault_table, "Passwords")
+        # Tab 0: Snippets
+        self.snippets_table = self._create_table(["Name", "Text", "Modified"])
+        self.snippets_table.itemActivated.connect(self._on_snippet_double_clicked)
+        self.snippets_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.snippets_table.customContextMenuRequested.connect(self._on_snippet_context_menu)
+        self.tab_widget.addTab(self.snippets_table, "Snippets")
 
         # Tab 1: File Shortcuts
         self.shortcuts_table = self._create_table(["Name", "Target", "Modified"])
         self.shortcuts_table.itemActivated.connect(self._on_shortcut_double_clicked)
         self.shortcuts_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.shortcuts_table.customContextMenuRequested.connect(self._on_shortcut_context_menu)
-        self.tab_widget.addTab(self.shortcuts_table, "Shortcuts")
+        self.tab_widget.addTab(self.shortcuts_table, "Files")
 
         # Tab 2: Terminal Commands
         self.commands_table = self._create_table(["Name", "Command", "Modified"])
@@ -1316,7 +1316,14 @@ class ViewerTabWidget(QFrame):
         self.commands_table.customContextMenuRequested.connect(self._on_command_context_menu)
         self.tab_widget.addTab(self.commands_table, "Commands")
 
-        # Tab 3: Preferences & Backup
+        # Tab 3: Vault Passwords
+        self.vault_table = self._create_table(["Name", "Status", "Modified"])
+        self.vault_table.itemActivated.connect(self._on_vault_double_clicked)
+        self.vault_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.vault_table.customContextMenuRequested.connect(self._on_vault_context_menu)
+        self.tab_widget.addTab(self.vault_table, "Passwords")
+
+        # Tab 4: Preferences & Backup
         self.settings_tab = self._create_settings_tab()
         self.tab_widget.addTab(self.settings_tab, "Preferences && Backup")
 
@@ -1329,21 +1336,28 @@ class ViewerTabWidget(QFrame):
 
         # Connect currentChanged signal after all UI child widgets are created
         self.tab_widget.currentChanged.connect(self._on_tab_changed)
-        for table in (self.vault_table, self.shortcuts_table, self.commands_table):
+        for table in self._tables():
             table.itemSelectionChanged.connect(self._sync_actions)
         self._sync_actions()
 
+    # One entry per tab, in tab order. _HINTS has one more, for the preferences tab.
     _HINTS = (
-        "Enter or double-click to unlock  •  Right-click for more",
+        "Enter or double-click to copy  •  Right-click for more",
         "Enter or double-click to open  •  Right-click for more",
         "Enter or double-click to run  •  Right-click for more",
+        "Enter or double-click to unlock  •  Right-click for more",
         "Startup, shell and backup settings are stored on this computer",
     )
-    _NOUNS = ("passwords", "shortcuts", "commands")
+    _NOUNS = ("snippets", "files", "commands", "passwords")
     _EMPTY = (
-        "No passwords yet.\nPress Add to store one.",
-        "No shortcuts yet.\nPress Add to link a file or folder.",
-        "No commands yet.\nPress Add to save one.",
+        "No snippets yet. Press Add to save text you use often.\n"
+        "Example: save your address as home, then type copy home in the bar.",
+        "No files yet. Press Add to link a file or folder.\n"
+        "Example: link your CV as resume, then type open resume in the bar.",
+        "No commands yet. Press Add to save one.\n"
+        "Example: save ipconfig /flushdns as flush dns, then double-click it here.",
+        "No passwords yet. Press Add to store one, encrypted.\n"
+        "Example: save it as wifi password, then type copy wifi password in the bar.",
     )
 
     def _create_table(self, headers: list[str]) -> QTableWidget:
@@ -1381,7 +1395,7 @@ class ViewerTabWidget(QFrame):
         return table
 
     def _tables(self):
-        return (self.vault_table, self.shortcuts_table, self.commands_table)
+        return (self.snippets_table, self.shortcuts_table, self.commands_table, self.vault_table)
 
     def _sync_empty_state(self, table: QTableWidget):
         """Show why a table has no visible rows: nothing saved, or nothing matching."""
@@ -1397,7 +1411,7 @@ class ViewerTabWidget(QFrame):
     def _sync_actions(self):
         idx = self.tab_widget.currentIndex()
         selected = False
-        if 0 <= idx < 3:
+        if 0 <= idx < len(self._NOUNS):
             table = self._tables()[idx]
             row = table.currentRow()
             selected = row >= 0 and bool(table.selectedItems()) and not table.isRowHidden(row)
@@ -1515,7 +1529,7 @@ class ViewerTabWidget(QFrame):
         sec3_title.setStyleSheet("color: #93c5fd; font-size: 11px; font-weight: bold; letter-spacing: 0.5px;")
         panel_layout.addWidget(sec3_title)
 
-        desc = QLabel("Export all commands, file shortcuts, and encrypted vault records into a portable backup JSON, or restore on a new machine.", panel)
+        desc = QLabel("Export all snippets, files, commands and encrypted passwords into a portable backup JSON, or restore on a new machine.", panel)
         desc.setWordWrap(True)
         desc.setStyleSheet("color: #94a3b8; font-size: 12px;")
         panel_layout.addWidget(desc)
@@ -1570,7 +1584,7 @@ class ViewerTabWidget(QFrame):
     def _on_tab_changed(self, idx: int):
         if hasattr(self, 'search_filter'):
             self.search_filter.clear()
-        is_records = idx != 3
+        is_records = idx < len(self._NOUNS)
         for widget in (self.search_filter, self.add_btn, self.edit_btn, self.del_btn, self.refresh_btn):
             widget.setVisible(is_records)
         self.hint_label.setText(self._HINTS[idx])
@@ -1580,7 +1594,7 @@ class ViewerTabWidget(QFrame):
 
     def _on_filter_changed(self, query: str):
         idx = self.tab_widget.currentIndex()
-        if not 0 <= idx < 3:
+        if not 0 <= idx < len(self._NOUNS):
             return
         table = self._tables()[idx]
         q = query.lower().strip()
@@ -1594,29 +1608,47 @@ class ViewerTabWidget(QFrame):
         self._sync_actions()
 
     def _on_add_clicked(self):
-        idx = self.tab_widget.currentIndex()
-        if idx == 0:
+        table = self.tab_widget.currentWidget()
+        if table is self.snippets_table:
+            from shellsense.ui.dialogs import SnippetItemEditDialog
+            dlg = SnippetItemEditDialog(parent=self)
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                self.refresh_vault()
+                self._notify_parent(f"Saved. Type copy {dlg.saved_name} in the bar to use it.")
+        elif table is self.vault_table:
             from shellsense.ui.dialogs import VaultItemEditDialog
             dlg = VaultItemEditDialog(parent=self)
             if dlg.exec() == QDialog.DialogCode.Accepted:
                 self.refresh_vault()
                 self._notify_parent("🔒 Added new credential to vault.")
-        elif idx == 1:
+        elif table is self.shortcuts_table:
             from shellsense.ui.dialogs import ShortcutItemEditDialog
             dlg = ShortcutItemEditDialog(parent=self)
             if dlg.exec() == QDialog.DialogCode.Accepted:
                 self.refresh_shortcuts()
                 self._notify_parent("📁 Added new file shortcut.")
-        elif idx == 2:
+        elif table is self.commands_table:
             from shellsense.ui.dialogs import CommandItemEditDialog
             dlg = CommandItemEditDialog(parent=self)
             if dlg.exec() == QDialog.DialogCode.Accepted:
                 self.refresh_commands()
                 self._notify_parent("⚡ Added new terminal command.")
 
+    def _edit_snippet(self, item: QTableWidgetItem):
+        data = self._get_row_data(self.snippets_table, item)
+        if not data:
+            return
+        from shellsense.ui.dialogs import SnippetItemEditDialog
+        dlg = SnippetItemEditDialog(data["key_name"], data["encrypted_value"], is_edit=True, parent=self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.refresh_vault()
+            self._notify_parent(f"Updated snippet: {dlg.saved_name}")
+
     def _on_edit_clicked(self):
-        idx = self.tab_widget.currentIndex()
-        if idx == 0:
+        table = self.tab_widget.currentWidget()
+        if table is self.snippets_table:
+            self._edit_snippet(self.snippets_table.currentItem())
+        elif table is self.vault_table:
             item = self.vault_table.currentItem()
             if not item:
                 return
@@ -1629,7 +1661,7 @@ class ViewerTabWidget(QFrame):
             if dlg.exec() == QDialog.DialogCode.Accepted:
                 self.refresh_vault()
                 self._notify_parent(f"🔒 Updated credential: {key_name}")
-        elif idx == 1:
+        elif table is self.shortcuts_table:
             item = self.shortcuts_table.currentItem()
             if not item:
                 return
@@ -1643,7 +1675,7 @@ class ViewerTabWidget(QFrame):
             if dlg.exec() == QDialog.DialogCode.Accepted:
                 self.refresh_shortcuts()
                 self._notify_parent(f"📁 Updated shortcut: {sc_name}")
-        elif idx == 2:
+        elif table is self.commands_table:
             item = self.commands_table.currentItem()
             if not item:
                 return
@@ -1659,8 +1691,12 @@ class ViewerTabWidget(QFrame):
                 self._notify_parent(f"⚡ Updated command: {cmd_name}")
 
     def _on_delete_selected_clicked(self):
-        idx = self.tab_widget.currentIndex()
-        if idx == 0:
+        table = self.tab_widget.currentWidget()
+        if table is self.snippets_table:
+            k = self._get_row_data(table, table.currentItem()).get("key_name", "")
+            if k:
+                self._confirm_and_delete("vault", "Snippet", k, self.refresh_vault)
+        elif table is self.vault_table:
             item = self.vault_table.currentItem()
             if not item:
                 return
@@ -1668,7 +1704,7 @@ class ViewerTabWidget(QFrame):
             k = data.get("key_name", "")
             if k:
                 self._confirm_and_delete("vault", "Credential", k, self.refresh_vault)
-        elif idx == 1:
+        elif table is self.shortcuts_table:
             item = self.shortcuts_table.currentItem()
             if not item:
                 return
@@ -1676,7 +1712,7 @@ class ViewerTabWidget(QFrame):
             k = data.get("shortcut_name", "")
             if k:
                 self._confirm_and_delete("file", "File Shortcut", k, self.refresh_shortcuts)
-        elif idx == 2:
+        elif table is self.commands_table:
             item = self.commands_table.currentItem()
             if not item:
                 return
@@ -1740,10 +1776,13 @@ class ViewerTabWidget(QFrame):
             widget.blockSignals(False)
 
     def refresh_vault(self):
+        """Snippets and passwords share one store; encrypted values are the passwords."""
         try:
             from shellsense.core.db import DatabaseManager
-            db = DatabaseManager.get_instance()
-            rows = db.get_vault_passwords()
+            from shellsense.services.vault_service import VaultService
+            stored = DatabaseManager.get_instance().get_vault_passwords()
+            rows = [r for r in stored if VaultService.is_encrypted(r["encrypted_value"])]
+            self._fill_snippets([r for r in stored if not VaultService.is_encrypted(r["encrypted_value"])])
             self.vault_table.setRowCount(0)
             if not rows:
                 self._sync_empty_state(self.vault_table)
@@ -1774,6 +1813,22 @@ class ViewerTabWidget(QFrame):
             self._sync_empty_state(self.vault_table)
         except Exception as e:
             logger.error(f"Error refreshing vault table: {e}")
+
+    def _fill_snippets(self, rows: list[dict]):
+        table = self.snippets_table
+        table.setRowCount(len(rows))
+        for row_idx, item in enumerate(rows):
+            data = {"key_name": item["key_name"], "encrypted_value": item["encrypted_value"]}
+            one_line = " ".join(item["encrypted_value"].split())
+            cells = ((item["key_name"], "#f8fafc"), (one_line[:200], "#e2e8f0"),
+                     (self._format_updated(item.get("updated_at", "")), "#94a3b8"))
+            for col, (text, color) in enumerate(cells):
+                cell = QTableWidgetItem(text)
+                cell.setData(Qt.ItemDataRole.UserRole, data)
+                cell.setForeground(QColor(color))
+                table.setItem(row_idx, col, cell)
+        self._on_filter_changed(self.search_filter.text())
+        self._sync_empty_state(table)
 
     def refresh_shortcuts(self):
         try:
@@ -1857,6 +1912,30 @@ class ViewerTabWidget(QFrame):
             first = table.item(row, 0)
             data = first.data(Qt.ItemDataRole.UserRole) if first else {}
         return data or {}
+
+    def _on_snippet_double_clicked(self, item: QTableWidgetItem):
+        data = self._get_row_data(self.snippets_table, item)
+        if data:
+            QApplication.clipboard().setText(data["encrypted_value"])
+            self._notify_parent(f"Copied '{data['key_name']}' to the clipboard.")
+
+    def _on_snippet_context_menu(self, pos: QPoint):
+        item = self.snippets_table.itemAt(pos)
+        if not item:
+            return
+        menu = QMenu(self)
+        menu.setStyleSheet(self._menu_stylesheet())
+        act_copy = menu.addAction("Copy text")
+        act_edit = menu.addAction("Edit...")
+        act_delete = menu.addAction("Delete")
+        chosen = menu.exec(self.snippets_table.viewport().mapToGlobal(pos))
+        if chosen == act_copy:
+            self._on_snippet_double_clicked(item)
+        elif chosen == act_edit:
+            self._edit_snippet(item)
+        elif chosen == act_delete:
+            name = self._get_row_data(self.snippets_table, item)["key_name"]
+            self._confirm_and_delete("vault", "Snippet", name, self.refresh_vault)
 
     def _on_vault_double_clicked(self, item: QTableWidgetItem):
         data = self._get_row_data(self.vault_table, item)

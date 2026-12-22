@@ -20,10 +20,13 @@ from PyQt6.QtGui import QIcon, QAction
 from PyQt6.QtCore import Qt, pyqtSignal, QObject, QTimer, QThread, QPropertyAnimation, QEvent
 
 from shellsense.services.brain_service import BrainService, get_brain
-from shellsense.services.math_parser import evaluate_math
+from shellsense.services import records
+from shellsense.services.math_parser import HELP_EXAMPLES, HELP_MARKER, evaluate_help, evaluate_math
 from shellsense.services.executor import CommandExecutor
-from shellsense.ui.widgets import DEFAULT_SHELL, build_shell_command, ScrollableLabel, ViewerTabWidget, TokenizedBar, SuggestionsDropdown
-from shellsense.ui.dialogs import VaultPasswordDialog, DestructiveConfirmDialog, WelcomeDialog
+from shellsense.ui.widgets import CommandState, DEFAULT_SHELL, build_shell_command, ScrollableLabel, ViewerTabWidget, TokenizedBar, SuggestionsDropdown
+from shellsense.ui.dialogs import (VaultPasswordDialog, DestructiveConfirmDialog, WelcomeDialog, SnippetItemEditDialog,
+                                   ShortcutItemEditDialog, CommandItemEditDialog, VaultItemEditDialog)
+from shellsense.core import clipboard as win_clipboard
 from shellsense.core.logger import logger
 from shellsense.core.query_history import QueryHistory
 from shellsense.core.constants import (
@@ -86,6 +89,7 @@ class FullNameDelegate(QStyledItemDelegate):
 
 class HotkeySignaler(QObject):
     signal = pyqtSignal()
+    show_requested = pyqtSignal()  # an icon was clicked while the app was already running
 
 
 class BrainPredictWorker(QThread):
@@ -143,6 +147,7 @@ class ShellSenseUI(QWidget):
             if hasattr(self, 'result_actions_widget'):
                 self.result_actions_widget.setVisible(self.result_label.isVisible() and not getattr(self, '_preview_visible', False)
                                                       and not (hasattr(self, 'feedback_panel') and self.feedback_panel.isVisible()))
+            self._sync_copied_button()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -158,6 +163,8 @@ class ShellSenseUI(QWidget):
             self.query_history = QueryHistory()
             self._history_shown = ""
             self._preview_visible = False
+            self._choices = []
+            self._saved_clipboard = None  # change_count() of the copied text that is already saved
             self._preview_timer = QTimer(self)
             self._preview_timer.setSingleShot(True)
             self._preview_timer.setInterval(150)
@@ -186,6 +193,7 @@ class ShellSenseUI(QWidget):
             
             self.signaler = HotkeySignaler()
             self.signaler.signal.connect(self.toggle_visibility, Qt.ConnectionType.QueuedConnection)
+            self.signaler.show_requested.connect(lambda: self.show_bar("Icon"), Qt.ConnectionType.QueuedConnection)
             self.feedback_submitted_signal.connect(self.on_feedback_submitted)
             app_instance = QApplication.instance()
             if app_instance is not None:
@@ -637,7 +645,7 @@ class ShellSenseUI(QWidget):
             return
         self.snooze_timer(val)
 
-    def show_result_message(self, text, show_actions=True, auto_hide=False):
+    def show_result_message(self, text, show_actions=True, auto_hide=False, choices=None):
         self._preview_timer.stop()
         self._preview_visible = False
         # Keep the question visible (the input is cleared after Enter): small muted echo above the answer.
@@ -655,7 +663,7 @@ class ShellSenseUI(QWidget):
         import re
         self.last_output = re.sub(r'<[^>]*>', '', text).strip()
         # Numbered multi-match lists: pressing 1-9 on the empty bar picks that item.
-        self._choices = re.findall(r"\d\. <b>(.*?)</b>", text) if "Multiple items match" in text else []
+        self._choices = choices or (re.findall(r"\d\. <b>(.*?)</b>", text) if "Multiple items match" in text else [])
         
         if hasattr(self, 'feedback_panel'):
             self._reset_feedback()
@@ -1099,7 +1107,11 @@ class ShellSenseUI(QWidget):
         """First run only. Non-modal, so the hotkey it teaches works while it is open."""
         from shellsense.core.preferences import set_pref
         self._welcome = WelcomeDialog(self.native_hotkey.name, self.native_hotkey.registered)
-        self._welcome.accepted.connect(lambda: None if self.isVisible() else self.toggle_visibility("Welcome"))
+
+        def try_it():
+            self.show_bar("Welcome")
+            self._fill_bar(WelcomeDialog.EXAMPLES[0][0])
+        self._welcome.accepted.connect(try_it)
         self.signaler.signal.connect(self._welcome.reject)
 
         def finished(_):
@@ -1142,7 +1154,7 @@ class ShellSenseUI(QWidget):
             }
         """)
         self.show_action = QAction(self)
-        self.show_action.triggered.connect(self.toggle_visibility)
+        self.show_action.triggered.connect(lambda: self.show_bar("Tray menu"))
         
         hub_action = QAction("Open Records", self)
         hub_action.triggered.connect(lambda: self.open_storage_viewer())
@@ -1206,7 +1218,11 @@ class ShellSenseUI(QWidget):
         if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
             logger.info("Tray icon clicked/double-clicked. Refreshing hotkey and toggling visibility.")
             self.refresh_hotkey(force=True) # Refresh hook immediately on manual interaction
-            self.toggle_visibility(trigger_source="Tray")
+            # Windows sends Trigger before DoubleClick; toggling on both would close the bar again.
+            if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
+                self.show_bar("Tray")
+            else:
+                self.toggle_visibility(trigger_source="Tray")
     
     def initUI(self):
         # Using Tool flag which is safer for background utilities
@@ -1257,7 +1273,28 @@ class ShellSenseUI(QWidget):
         self.hint_label.setStyleSheet(
             "QLabel { background: transparent; border: none; color: #94a3b8; font-size: 12px;"
             " padding: 0px 14px; font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; }")
-        container_layout.addWidget(self.hint_label)
+        hint_row = QHBoxLayout()
+        hint_row.setContentsMargins(0, 0, 0, 0)
+        hint_row.addWidget(self.hint_label, stretch=1)
+        self.copied_btn = QPushButton("Save copied text", self.container)
+        self.copied_btn.setToolTip("Or type: save this. ShellSense reads the copied text only when you ask.")
+        self.copied_btn.setFixedHeight(20)
+        self.copied_btn.setStyleSheet("""
+            QPushButton {
+                background: rgba(59, 130, 246, 0.16);
+                border: 1px solid rgba(59, 130, 246, 0.45);
+                border-radius: 6px;
+                color: #93c5fd;
+                font-size: 12px;
+                padding: 0px 10px;
+                font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+            }
+            QPushButton:hover, QPushButton:focus { background: rgba(59, 130, 246, 0.35); color: #ffffff; }
+        """)
+        self.copied_btn.setVisible(False)
+        self.copied_btn.clicked.connect(lambda: self.save_copied_text())
+        hint_row.addWidget(self.copied_btn)
+        container_layout.addLayout(hint_row)
         self._refresh_hint()
 
         # Placeholder rotation and typing timers (started only when shown)
@@ -1291,6 +1328,7 @@ class ShellSenseUI(QWidget):
         """)
         container_layout.addWidget(self.result_label)
         self.result_label.setAccessibleName("Result")
+        self.result_label.linkActivated.connect(self._on_result_link)
         
         # 5b. Result Actions Widget
         self.result_actions_widget = QFrame(self.container)
@@ -2078,6 +2116,7 @@ class ShellSenseUI(QWidget):
         self._preview_visible = False
         if self.result_label.isVisible() or (hasattr(self, 'result_actions_widget') and self.result_actions_widget.isVisible()):
             self.result_label.setVisible(False)
+            self._choices = []  # the numbers belong to the answer that just closed
             if hasattr(self, 'feedback_panel'):
                 self._reset_feedback()
             if hasattr(self, 'result_actions_widget'):
@@ -2134,12 +2173,134 @@ class ShellSenseUI(QWidget):
         if text:
             msg = "Enter to run  ·  Esc to close"
         else:
-            recent = [r for r in self.query_history.recent(3) if len(r) <= 28]
+            recent = [r for r in self.query_history.recent(2) if len(r) <= 24]
             if recent:
-                msg = "Recent  " + "  ·  ".join(recent) + "     ↑ to browse"
+                msg = "?: all features  ·  ↑: recent  ·  " + "  ·  ".join(recent)
             else:
-                msg = "Tab to try the suggestion  ·  Enter to run  ·  Esc to close"
+                msg = "Tab: try example  ·  ?: all features  ·  Esc: close"
         self.hint_label.setText(msg)
+        self._sync_copied_button()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        # The user may have copied something in another app while the bar stayed open.
+        if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
+            self._sync_copied_button()
+
+    # --- Saving the user's own items ---
+
+    def _sync_copied_button(self):
+        """Offer to save copied text on the empty bar. Looks only at whether there is text, not at the text."""
+        if not hasattr(self, 'copied_btn'):
+            return
+        empty_bar = (not self.hint_label.isHidden() and not self.search_bar.text()
+                     and self.search_bar.state == CommandState.IDLE)
+        self.copied_btn.setVisible(
+            empty_bar and win_clipboard.holds_text()
+            and not QApplication.clipboard().ownsClipboard()  # our own answer
+            and win_clipboard.change_count() != self._saved_clipboard)
+
+    def _fill_bar(self, text):
+        self.search_bar.setText(text)
+        self.search_bar.setCursorPosition(len(text))
+        self.search_bar.setFocus()
+
+    def _on_result_link(self, href):
+        action, _, index = href.partition(":")
+        if action == "fill":
+            self._fill_bar(HELP_EXAMPLES[int(index)])
+        elif action == "choice":
+            self._pick_choice(int(index))
+
+    def _pick_choice(self, index):
+        if index >= len(self._choices):
+            return
+        choice = self._choices[index]
+        self._choices = []
+        if isinstance(choice, records.SaveRequest):
+            self.start_saving(choice)
+        else:
+            self.search_bar.setText(choice)
+            self.process_command()
+
+    def show_help(self):
+        self._preview_timer.stop()
+        self._preview_visible = False
+        self._choices = []
+        self.last_query, self.last_category = "help", "Help"
+        self.search_bar.blockSignals(True)
+        self.search_bar.clear()
+        self.search_bar.blockSignals(False)
+        self.result_label.setText(evaluate_help("help")[1])
+        self.result_label.verticalScrollBar().setValue(0)
+        self.result_label.setVisible(True)
+        self.setFixedSize(620, 380)
+        self.center_on_screen()
+
+    @staticmethod
+    def _choice_links(labels):
+        return "".join(f"<br>{n}. <a href='choice:{n - 1}' style='color: #93c5fd;'>{label}</a>"
+                       for n, label in enumerate(labels, 1))
+
+    def start_saving(self, request):
+        """What was typed can be private, so it never reaches the history, the echo line or feedback."""
+        self.last_query, self.last_category = "", "Saving"
+        if request.from_clipboard:
+            self.save_copied_text(request.name)
+        elif not request.kind:
+            kinds = (records.SNIPPET, records.FILE, records.COMMAND, records.PASSWORD)
+            self.show_result_message(
+                "What do you want to save?" + self._choice_links(("Text", "File or folder", "Command", "Password")),
+                choices=[records.SaveRequest(kind) for kind in kinds])
+        else:
+            self._open_save_dialog(request.kind, request.name, request.value)
+
+    def save_copied_text(self, name=""):
+        """The only place that reads the clipboard, and only because the user asked."""
+        self.last_query, self.last_category = "", "Saving"
+        copied = win_clipboard.change_count()
+        text = QApplication.clipboard().text()
+        if not text.strip():
+            self.show_result_message("There is no copied text. Copy some text first, then type <code>save this</code>.")
+        elif len(text) > records.MAX_SNIPPET_CHARS:
+            self.show_result_message(f"The copied text is too long to save. The limit is {records.MAX_SNIPPET_CHARS:,} characters.")
+        elif self._open_save_dialog(records.SNIPPET, name, text):
+            self._saved_clipboard = copied
+
+    def _open_save_dialog(self, kind, name="", value="") -> bool:
+        from html import escape
+        dialog = {
+            records.SNIPPET: lambda: SnippetItemEditDialog(name, value, parent=self),
+            records.FILE: lambda: ShortcutItemEditDialog(name, value, parent=self),
+            records.COMMAND: lambda: CommandItemEditDialog(name, value, parent=self),
+            records.PASSWORD: lambda: VaultItemEditDialog(name, parent=self, secret_value=value),
+        }[kind]()
+        self.search_bar.clear()
+        self._hide_live_preview()
+        saved = dialog.exec() == QDialog.DialogCode.Accepted
+        dialog.deleteLater()
+        if not saved:
+            self.search_bar.setFocus()
+            return False
+        shown = escape(dialog.saved_name)
+        use = {records.FILE: f"Type <code>open {shown}</code> to open it.",
+               records.COMMAND: "Run it from <b>Open Records</b>, <b>Commands</b> tab."}.get(
+                   kind, f"Type <code>copy {shown}</code> to use it.")
+        self.show_result_message(f"Saved <b>{shown}</b>. {use}")
+        return True
+
+    def _offer_missing_item(self, user_text) -> bool:
+        """'copy email' with no such snippet: offer to add it, at the moment the user wants it."""
+        m = re.fullmatch(r"(?:copy|paste)\s+(?:my\s+)?((?:file|path)\s+)?(.+)", user_text, re.I | re.S)
+        if not m:
+            return False
+        from html import escape
+        name = m[2].strip()
+        kind = records.FILE if m[1] else records.PASSWORD if records.looks_secret(name) else records.SNIPPET
+        self.last_category = "Snippets"
+        self.show_result_message(f"No {kind} called <b>{escape(name)}</b>." + self._choice_links(("Add it",)),
+                                 choices=[records.SaveRequest(kind, name)])
+        return True
 
     def _update_live_preview(self):
         """Show what Enter would do for the current text, without running anything."""
@@ -2148,12 +2309,18 @@ class ShellSenseUI(QWidget):
         if any(hasattr(self, p) and getattr(self, p).isVisible() for p in panels):
             return
         preview = None
-        if text and len(text) <= 120:
+        if records.parse_save_request(text):
+            preview = "<span style='color: #94a3b8;'>Press Enter to save. You can check it first.</span>"
+        elif text and len(text) <= 120:
             try:
                 is_math, result = evaluate_math(text, execute=False)
             except Exception:
                 is_math, result = False, None
             result = str(result or "").strip()
+            if result.startswith("Locked Snippet: "):
+                result = f"Press Enter to unlock {result[16:].split('|', 1)[0]}"
+            elif result.startswith("Copied: "):
+                result = result[8:]
             if (is_math and result and len(result) <= 200 and "<" not in result
                     and not result.startswith(("Open ", "Error"))):
                 from html import escape
@@ -2213,7 +2380,7 @@ class ShellSenseUI(QWidget):
     def _infer_category_from_result(user_text: str, result: str) -> str:
         res_lower = result.lower()
         user_lower = user_text.lower()
-        if "Available Functions:" in result:
+        if result.startswith(HELP_MARKER):
             return "Help"
         if (
             "Active Windows Startup Applications:" in result
@@ -2306,6 +2473,11 @@ class ShellSenseUI(QWidget):
                 self.show_result_message(f"<span style='color: #ef4444;'>Error:</span> Failed to cancel shutdown: {e}", show_actions=True, auto_hide=False)
             return
         
+        save_request = records.parse_save_request(user_text)
+        if save_request:
+            self.start_saving(save_request)
+            return
+
         self.last_query = user_text
         self.query_history.add(user_text)
 
@@ -2329,11 +2501,8 @@ class ShellSenseUI(QWidget):
             result = str(result or "")
             self.last_category = self._infer_category_from_result(user_text, result)
 
-            if "Available Functions:" in result:
-                self.result_label.setText(result)
-                self.result_label.setVisible(True)
-                self.setFixedSize(620, 380)
-                self.center_on_screen()
+            if result.startswith(HELP_MARKER):
+                self.show_help()
                 return
                 
             if "Active Windows Startup Applications:" in result:
@@ -2445,7 +2614,9 @@ class ShellSenseUI(QWidget):
                 val = result[8:]
                 clipboard = QApplication.clipboard()
                 clipboard.setText(val)
-                self.show_result_message(f"Copied '{val}' to clipboard!", show_actions=True, auto_hide=False)
+                from html import escape
+                shown = escape(val if len(val) <= 200 else val[:200] + "…").replace("\n", "<br>")
+                self.show_result_message(f"Copied '{shown}' to clipboard!", show_actions=True, auto_hide=False)
                 return
 
             if result.startswith("Copied File: "):
@@ -2496,6 +2667,9 @@ class ShellSenseUI(QWidget):
                         pass
                     msg = f"<b>{result}</b> <span style='color: #4ade80;'>[Copied to clipboard]</span>"
             self.show_result_message(msg, show_actions=True, auto_hide=False)
+            return
+
+        if self._offer_missing_item(user_text):
             return
 
         # Run ML intent prediction off the GUI thread so lazy model loading never blocks
@@ -2606,10 +2780,20 @@ class ShellSenseUI(QWidget):
                 self.typing_timer.stop()
             logger.info("Window hidden.")
         else:
+            self.show_bar(trigger_source)
+
+    def show_bar(self, trigger_source="Icon"):
+        """Open the bar, or bring it forward with its contents untouched when it is already open."""
+        logger.info(f"{trigger_source} asked for the bar.")
+        welcome = getattr(self, "_welcome", None)
+        if welcome is not None and welcome.isVisible():
+            welcome.reject()
+        if not self.isVisible():
             self.search_bar.blockSignals(True)
             self.search_bar.clear()
             self.search_bar.blockSignals(False)
             self.last_math_result = None
+            self._choices = []
             self.result_label.setVisible(False)
             if hasattr(self, 'result_actions_widget'):
                 self.result_actions_widget.setVisible(False)
@@ -2641,30 +2825,31 @@ class ShellSenseUI(QWidget):
             self._refresh_hint()
             self.setFixedSize(*BASE_SIZE)
             self.show()
-            self.raise_()
-            self.activateWindow()
-            
-            # Force active focus on Windows, bypassing background focus-stealing rules
-            try:
-                import ctypes
-                hwnd_foreground = ctypes.windll.user32.GetForegroundWindow()
-                hwnd_our = int(self.winId())
-                if hwnd_foreground and hwnd_foreground != hwnd_our:
-                    thread_foreground = ctypes.windll.user32.GetWindowThreadProcessId(hwnd_foreground, None)
-                    thread_our = ctypes.windll.kernel32.GetCurrentThreadId()
-                    if thread_foreground and thread_foreground != thread_our:
-                        ctypes.windll.user32.AttachThreadInput(thread_foreground, thread_our, True)
-                        ctypes.windll.user32.SetForegroundWindow(hwnd_our)
-                        ctypes.windll.user32.SetFocus(hwnd_our)
-                        ctypes.windll.user32.AttachThreadInput(thread_foreground, thread_our, False)
-                    else:
-                        ctypes.windll.user32.SetForegroundWindow(hwnd_our)
-                        ctypes.windll.user32.SetFocus(hwnd_our)
-            except Exception as e:
-                logger.error(f"Error forcing window focus: {e}")
 
-            QTimer.singleShot(10, self.search_bar.setFocus)
-            logger.info("Window shown and focused.")
+        self.raise_()
+        self.activateWindow()
+
+        # Force active focus on Windows, bypassing background focus-stealing rules
+        try:
+            import ctypes
+            hwnd_foreground = ctypes.windll.user32.GetForegroundWindow()
+            hwnd_our = int(self.winId())
+            if hwnd_foreground and hwnd_foreground != hwnd_our:
+                thread_foreground = ctypes.windll.user32.GetWindowThreadProcessId(hwnd_foreground, None)
+                thread_our = ctypes.windll.kernel32.GetCurrentThreadId()
+                if thread_foreground and thread_foreground != thread_our:
+                    ctypes.windll.user32.AttachThreadInput(thread_foreground, thread_our, True)
+                    ctypes.windll.user32.SetForegroundWindow(hwnd_our)
+                    ctypes.windll.user32.SetFocus(hwnd_our)
+                    ctypes.windll.user32.AttachThreadInput(thread_foreground, thread_our, False)
+                else:
+                    ctypes.windll.user32.SetForegroundWindow(hwnd_our)
+                    ctypes.windll.user32.SetFocus(hwnd_our)
+        except Exception as e:
+            logger.error(f"Error forcing window focus: {e}")
+
+        QTimer.singleShot(10, self.search_bar.setFocus)
+        logger.info("Window shown and focused.")
 
     def update_placeholder_suggestion(self):
         if hasattr(self, 'suggestion_pool') and self.suggestion_pool:
@@ -2692,7 +2877,12 @@ class ShellSenseUI(QWidget):
         super().hideEvent(event)
 
     def eventFilter(self, watched, event):
-        if watched == self.search_bar and event.type() == QEvent.Type.KeyPress:
+        # Keys go to the inner field; it consumes Tab and digits, so they never reach search_bar itself.
+        if (event.type() == QEvent.Type.KeyPress and watched in (self.search_bar, self.search_bar.input_field)
+                and self.search_bar.state == CommandState.IDLE):
+            if event.text() == "?" and self.search_bar.text() == "":
+                self.show_help()
+                return True
             if event.key() == Qt.Key.Key_Tab:
                 if self.search_bar.text() == "":
                     placeholder = self.search_bar.placeholderText()
@@ -2703,9 +2893,7 @@ class ShellSenseUI(QWidget):
             if choices and self.search_bar.text() == "" and Qt.Key.Key_1 <= event.key() <= Qt.Key.Key_9:
                 index = event.key() - Qt.Key.Key_1
                 if index < len(choices):
-                    self.search_bar.setText(choices[index])
-                    self._choices = []
-                    self.process_command()
+                    self._pick_choice(index)
                     return True
             if event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down):
                 # Shell-style history recall; only when the bar is empty or already browsing history.
@@ -2748,7 +2936,7 @@ class ShellSenseUI(QWidget):
 def main():
     try:
         # Enforce single-instance lock early to prevent duplicate tray icons/processes
-        from shellsense.core.single_instance import ensure_single_instance
+        from shellsense.core.single_instance import ensure_single_instance, on_show_request, started_in_background
         if not ensure_single_instance():
             logger.warning("Another instance of ShellSense is already running. Exiting.")
             sys.exit(0)
@@ -2767,6 +2955,12 @@ def main():
         # user_info.json was written by the old sign-up form, so its owner already knows the app.
         if not get_pref("welcomed") and not os.path.exists(os.path.join(USER_DIR, "user_info.json")):
             window.show_welcome()
+        elif not started_in_background():
+            window.show_bar("Launch")
+        on_show_request(window.signaler.show_requested.emit)
+
+        from shellsense.core import startup
+        startup.upgrade_run_value()
 
         logger.info("Starting Event Loop...")
         result = app.exec()

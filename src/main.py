@@ -4,7 +4,6 @@ import threading
 import logging
 import multiprocessing
 
-from shellsense.ui.interface import main as run_ui
 from shellsense.core.single_instance import ensure_single_instance
 
 logger = logging.getLogger(__name__)
@@ -57,5 +56,6 @@ if __name__ == '__main__':
         except Exception as e:
             logger.error(f"Failed to launch optional web server thread: {e}", exc_info=True)
 
-    # Start the PyQt UI
+    # Start the PyQt UI. Imported here so that clicking an icon while the app runs exits without loading Qt.
+    from shellsense.ui.interface import main as run_ui
     run_ui()

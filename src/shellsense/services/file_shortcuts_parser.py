@@ -90,17 +90,7 @@ def load_file_shortcuts():
     shortcuts_path = FILE_SHORTCUTS_PATH
     
     if not os.path.exists(shortcuts_path):
-        default_shortcuts = {
-            "resume": "C:\\Users\\example\\Documents\\resume.pdf",
-            "notes": "D:\\notes.txt"
-        }
-        try:
-            with open(shortcuts_path, 'w', encoding='utf-8') as f:
-                json.dump(default_shortcuts, f, indent=4)
-        except Exception as e:
-            logger.warning(f"Failed to write default file shortcuts to {shortcuts_path}: {e}")
-            return default_shortcuts
-        return default_shortcuts
+        return {}
         
     try:
         with open(shortcuts_path, 'r', encoding='utf-8') as f:
