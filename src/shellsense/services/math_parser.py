@@ -524,5 +524,5 @@ def evaluate_math(query: str, execute: bool = False):
     except (_UnsafeMathExpression, SyntaxError, TypeError, RecursionError, MemoryError):
         return False, None
     except Exception as e:
-        logger.debug(f"Math evaluation error for '{query}': {e}")
+        logger.debug(f"Math evaluation error: {type(e).__name__}")
         return False, None

@@ -1,9 +1,34 @@
 import logging
 import os
+import re
 import threading
 from shellsense.core.config import MODEL_PATH
 
 logger = logging.getLogger(__name__)
+
+_SHUT_DOWN = re.compile(r"\bshut\s*down\b|\bshut\b(?=.*\bdown\b)")
+_SHUT_DOWN_FILLER = re.compile(
+    r"\b(?:please|can|could|you|now|immediately|down|the|my|this|pc|computer|laptop|desktop|system|windows|machine)\b"
+)
+
+
+def shut_down_intent(text: str):
+    """Intent of a "shut down ..." request, or None when the text is not one.
+
+    The model was trained on "shutdown" and reads the two-word form as "quit ShellSense".
+    """
+    text = text.lower().strip()
+    if not _SHUT_DOWN.search(text):
+        return None
+    if re.search(r"\bshell\s*sense\b|\b(?:app|program)\b", text):
+        return "QUIT_PROGRAM"
+    rest = _SHUT_DOWN_FILLER.sub(" ", _SHUT_DOWN.sub(" ", text)).strip(" .!?,")
+    if not rest:
+        return "POWER_OFF"
+    if re.match(r"(?:in|at|after|later|tonight|tomorrow)\b|\d", rest):
+        return "SHUTDOWN_TIMER"
+    return "NEUTRAL"  # "don't shut down", "shut down chrome": never guess a power action
+
 
 _shared_brain = None
 _shared_lock = threading.Lock()
@@ -63,6 +88,10 @@ class BrainService:
         return self.is_loaded
 
     def predict(self, text):
+        intent = shut_down_intent(text) if isinstance(text, str) else None
+        if intent:
+            return intent, 1.0
+
         with self._lock:
             if not self.is_loaded and not self._load_attempted:
                 self._load_model_unlocked()

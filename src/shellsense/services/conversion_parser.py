@@ -869,16 +869,16 @@ def evaluate_translation(query: str, execute: bool = False):
                 if "IS AN INVALID" in translated_text.upper() or "INVALID LANGUAGE" in translated_text.upper():
                     return True, f"Error: Invalid language pair {source_code.upper()} to {target_code.upper()}"
                 return True, f"{translated_text} ({target_code.upper()})"
-        logger.warning(f"Translation API returned empty text for '{phrase}' ({source_code}->{target_code})")
+        logger.warning(f"Translation API returned empty text ({source_code}->{target_code})")
         return True, f"Error: Could not find a translation for '{phrase}'."
     except urllib.error.URLError as e:
-        logger.warning(f"Translation network error for '{phrase}' ({source_code}->{target_code}): {e}")
+        logger.warning(f"Translation network error ({source_code}->{target_code}): {e}")
         if isinstance(getattr(e, "reason", None), TimeoutError):
             return True, f"Error: Translation timed out for '{phrase}'. Please try again."
         return True, "Error: Translation service is unavailable. Please check your internet connection."
     except TimeoutError as e:
-        logger.warning(f"Translation request timed out for '{phrase}' ({source_code}->{target_code}): {e}")
+        logger.warning(f"Translation request timed out ({source_code}->{target_code}): {e}")
         return True, f"Error: Translation timed out for '{phrase}'. Please try again."
     except Exception as e:
-        logger.warning(f"Translation failed for '{phrase}' ({source_code}->{target_code}): {e}")
+        logger.warning(f"Translation failed ({source_code}->{target_code}): {e}")
         return True, f"Error: Could not translate '{phrase}' right now. Please try again later."

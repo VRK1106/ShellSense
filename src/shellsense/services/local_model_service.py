@@ -198,7 +198,7 @@ class LocalModelService:
             return results
 
         except Exception as e:
-            logger.error(f"Error classifying intent for '{query}': {e}")
+            logger.error(f"Error classifying intent: {e}")
             fallback_res = self._heuristic_intent_search(cleaned, top_k)
             return direct_matches + fallback_res if direct_matches else fallback_res
 
@@ -257,7 +257,7 @@ class LocalModelService:
                 raw_response = res_json.get("response", "").strip()
                 parsed_cmd = self._clean_raw_shell_output(raw_response)
                 if parsed_cmd:
-                    logger.info(f"Ollama generated shell syntax: {parsed_cmd}")
+                    logger.info("Ollama generated shell syntax.")
                     return parsed_cmd
         except Exception as e:
             logger.debug(f"Local Ollama query bypassed or timed out: {e}")

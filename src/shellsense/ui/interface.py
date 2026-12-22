@@ -117,7 +117,7 @@ class BrainPredictWorker(QThread):
             self.prediction_ready.emit(self.request_id, self.query, str(intent), float(confidence))
         except Exception as e:
             if not self.is_cancelled():
-                logger.error(f"Background BrainService prediction error for '{self.query}': {e}")
+                logger.error(f"Background BrainService prediction error: {e}")
                 self.prediction_ready.emit(self.request_id, self.query, "MODEL_UNAVAILABLE", 0.0)
 
 class ShellSenseUI(QWidget):
@@ -731,12 +731,12 @@ class ShellSenseUI(QWidget):
             if cmd:
                 try:
                     cmd_args = self._resolve_shell_command(cmd)
-                    logger.info(f"Executing collected command from TokenizedBar ({cmd_args}): {cmd}")
+                    logger.info(f"Executing collected command from TokenizedBar via {cmd_args[0]}")
                     creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
                     subprocess.Popen(cmd_args, shell=False, creationflags=creation_flags)
                     self.show_result_message(f"⚡ Executed: <code>{cmd}</code>", show_actions=True, auto_hide=False)
                 except Exception as e:
-                    logger.error(f"Error executing collected command '{cmd}': {e}")
+                    logger.error(f"Error executing collected command: {e}")
                     self.show_result_message(f"<span style='color: #ef4444;'>Execution Error:</span> {e}", show_actions=True, auto_hide=False)
         elif cmd_type == "password":
             self.show_result_message(f"🔒 Password securely saved in SQLite Vault: <b>{payload.get('key')}</b>", show_actions=False, auto_hide=True)
@@ -2296,7 +2296,7 @@ class ShellSenseUI(QWidget):
             self.open_settings()
             return
 
-        if user_text.lower() in ("cancel shutdown", "abort shutdown", "cancel scheduled shutdown", "shutdown -a", "shutdown /a", "stop shutdown"):
+        if user_text.lower().replace("shut down", "shutdown") in ("cancel shutdown", "abort shutdown", "cancel scheduled shutdown", "shutdown -a", "shutdown /a", "stop shutdown"):
             logger.info("Direct abort shutdown command received.")
             import subprocess
             try:
@@ -2517,7 +2517,7 @@ class ShellSenseUI(QWidget):
 
         self.last_query = user_text
         self.last_category = f"ML Intent: {intent}"
-        logger.info(f"Brain predicted intent '{intent}' with confidence {confidence:.2f} for query '{user_text}'")
+        logger.info(f"Brain predicted intent '{intent}' with confidence {confidence:.2f} for a {len(user_text.split())}-word query")
         
         if intent in ("MODEL_UNAVAILABLE", "NEUTRAL") or confidence < 0.15:
             from html import escape
@@ -2527,7 +2527,7 @@ class ShellSenseUI(QWidget):
                 self.show_result_message(
                     f"<span style='color: #fbbf24;'>Not sure what you mean.</span> Did you mean "
                     f"<code>{escape(guess)}</code>?",
-                    show_actions=False,
+                    show_actions=True,
                     auto_hide=False
                 )
                 return
@@ -2535,7 +2535,7 @@ class ShellSenseUI(QWidget):
                 "<span style='color: #fbbf24;'>Not sure what you mean.</span> Try "
                 "<code>15 eur to inr</code> · <code>5 feet in cm</code> · <code>20% of 80</code> · "
                 "<code>timer 5 min</code>",
-                show_actions=False,
+                show_actions=True,
                 auto_hide=False
             )
             return
@@ -2544,7 +2544,7 @@ class ShellSenseUI(QWidget):
             logger.warning(f"Rejected low-confidence match: '{intent}' (confidence: {confidence:.2f} < 0.35)")
             self.show_result_message(
                 f"<span style='color: #fbbf24;'>⚠️ Low confidence ({confidence*100:.0f}%):</span> Did you mean <b>{intent.replace('_', ' ').title()}</b>? Please be more specific.",
-                show_actions=False,
+                show_actions=True,
                 auto_hide=False
             )
             return

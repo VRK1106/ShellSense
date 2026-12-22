@@ -81,12 +81,12 @@ def validate_persisted_timers(data: Any) -> List[Dict[str, Any]]:
             logger.warning(f"Skipping timer entry at index {idx}: invalid task")
             continue
         if isinstance(end_time, bool) or not isinstance(end_time, (int, float)) or not math.isfinite(float(end_time)) or end_time <= 0:
-            logger.warning(f"Skipping timer entry '{task}' at index {idx}: invalid end_time")
+            logger.warning(f"Skipping timer entry at index {idx}: invalid end_time")
             continue
         if time_desc is None:
             time_desc = ""
         elif not isinstance(time_desc, str):
-            logger.warning(f"Skipping timer entry '{task}' at index {idx}: invalid time_desc")
+            logger.warning(f"Skipping timer entry at index {idx}: invalid time_desc")
             continue
 
         valid.append({

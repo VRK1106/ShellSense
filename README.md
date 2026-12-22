@@ -8,7 +8,7 @@ A keyboard-first command palette for Windows 10/11. Press a hotkey, type, get an
 ![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-green)
 
 <p align="center">
-  <img src="widget_render.png" alt="ShellSense command bar" width="600">
+  <img src="widget_render.png" alt="ShellSense answering 18% gst on 2499 with 449.82" width="600">
 </p>
 
 > Windows only. It uses Win32 APIs, a named mutex and the registry. macOS and Linux are not supported.
@@ -17,7 +17,7 @@ A keyboard-first command palette for Windows 10/11. Press a hotkey, type, get an
 
 | Try typing | Result |
 |---|---|
-| `15% of 80`, `sqrt(144)`, `25 * 40` | Calculation, copied to clipboard |
+| `15% of 80`, `18% gst on 2499`, `sqrt(144)` | Calculation, copied to clipboard |
 | `10 miles to km`, `72 f to c` | Unit conversion |
 | `100 usd to eur` | Currency (cached rates; stale rates are labelled) |
 | `10:30 am est to ist`, `time in tokyo` | Timezone conversion |
@@ -77,6 +77,8 @@ There is no account, and your records stay on your PC. ShellSense uses the inter
 | You translate a phrase the app does not know | The phrase and the languages | mymemory.translated.net |
 | You press Send in Feedback | Rating, comment and result type. What you typed and the answer only if you tick the box. Never your name or email. | Google Forms |
 | You turn on cloud sync with `SHELLSENSE_CLOUD_SYNC=1` and your own Firebase key (off by default) | Your records | Your Firebase project |
+
+ShellSense keeps a log on your PC for fixing problems (`%LOCALAPPDATA%\ShellSense\shellsense.log`). It records what the app did, not what you typed. It is never sent anywhere. Logs written by v1.6.1 or earlier can contain words you typed; close ShellSense and delete the `shellsense.log` files to remove them.
 
 ## Tests
 

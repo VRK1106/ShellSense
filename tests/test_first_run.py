@@ -108,3 +108,21 @@ def test_saved_shell_choice_picks_the_shell():
     assert build_shell_command("dir", DEFAULT_SHELL)[0] == "powershell.exe"
     assert build_shell_command("dir", "Command Prompt (cmd.exe)") == ["cmd.exe", "/c", "dir"]
     assert build_shell_command("ls", "WSL (wsl.exe)")[0] == "wsl.exe"
+
+
+@pytest.mark.parametrize("text,intent", [
+    ("shut down", "POWER_OFF"),
+    ("shutdown", "POWER_OFF"),
+    ("Shut down my computer", "POWER_OFF"),
+    ("please shut the laptop down now", "POWER_OFF"),
+    ("shut down in 1 hour", "SHUTDOWN_TIMER"),
+    ("shut down at 10 pm", "SHUTDOWN_TIMER"),
+    ("shut down shellsense", "QUIT_PROGRAM"),
+    ("don't shut down", "NEUTRAL"),
+    ("shut down chrome", "NEUTRAL"),
+    ("shut down instagram", "NEUTRAL"),
+    ("quit", "QUIT_PROGRAM"),
+])
+def test_shut_down_means_the_pc_not_shellsense(text, intent):
+    from shellsense.services.brain_service import get_brain
+    assert get_brain().predict(text)[0] == intent

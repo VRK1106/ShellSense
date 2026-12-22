@@ -329,9 +329,9 @@ class TokenizedBar(QFrame):
             from shellsense.core.db import DatabaseManager
             db = DatabaseManager.get_instance()
             if not db.save_entry(category, key, value):
-                logger.warning(f"Failed to persist entry [{category}] '{key}'")
+                logger.warning(f"Failed to persist entry [{category}]")
         except Exception as e:
-            logger.error(f"Error persisting entry [{category}] '{key}': {e}")
+            logger.error(f"Error persisting entry [{category}]: {e}")
 
     def initUI(self):
         self.setObjectName("TokenizedBar")
@@ -1965,7 +1965,6 @@ class ViewerTabWidget(QFrame):
     def _on_command_double_clicked(self, item: QTableWidgetItem):
         data = self._get_row_data(self.commands_table, item)
         cmd_str = data.get("command_string")
-        cmd_name = data.get("command_name", "Command")
         if not cmd_str:
             return
         QApplication.clipboard().setText(cmd_str)
@@ -1974,7 +1973,7 @@ class ViewerTabWidget(QFrame):
             subprocess.Popen(self._build_shell_command(cmd_str), shell=False)
             self._notify_parent(f"⚡ Executed: {cmd_str}")
         except Exception as e:
-            logger.error(f"Command execution error for '{cmd_name}': {e}")
+            logger.error(f"Command execution error: {e}")
             self._notify_parent(f"❌ Execution error: {e}")
 
     def _on_command_context_menu(self, pos: QPoint):

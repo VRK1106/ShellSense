@@ -285,7 +285,7 @@ class DatabaseManager(QObject):
             if target_path:
                 data = self._read_json_dict(target_path)
                 if data is None:
-                    logger.warning(f"Skipping JSON sync for [{norm_cat}] {key} because {target_path} failed to parse.")
+                    logger.warning(f"Skipping JSON sync for [{norm_cat}] because {target_path} failed to parse.")
                     return
                 data[key] = value
                 self._write_json_atomic(target_path, data)
@@ -314,7 +314,7 @@ class DatabaseManager(QObject):
             if target_path and os.path.exists(target_path):
                 data = self._read_json_dict(target_path)
                 if data is None:
-                    logger.warning(f"Skipping JSON delete sync for [{norm_cat}] {key} because {target_path} failed to parse.")
+                    logger.warning(f"Skipping JSON delete sync for [{norm_cat}] because {target_path} failed to parse.")
                     return
                 if key in data:
                     del data[key]
@@ -343,7 +343,7 @@ class DatabaseManager(QObject):
         value = (value or "").strip()
 
         if not key or not value:
-            logger.warning(f"Skipping save_entry: invalid key='{key}' or value='{value}'")
+            logger.warning(f"Skipping save_entry: empty {'key' if not key else 'value'} for [{norm_cat}]")
             return False
 
         try:
@@ -390,11 +390,11 @@ class DatabaseManager(QObject):
 
             # Emit PyQt signal to notify all listening UI tab views
             self.entry_persisted.emit(norm_cat, key, value)
-            logger.info(f"Successfully persisted entry to SQLite: [{norm_cat}] {key}")
+            logger.info(f"Successfully persisted entry to SQLite: [{norm_cat}]")
             return True
 
         except Exception as e:
-            logger.error(f"Error saving entry to SQLite ({norm_cat}, {key}): {e}")
+            logger.error(f"Error saving entry to SQLite ({norm_cat}): {e}")
             return False
 
     # --- Query API ---
