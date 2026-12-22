@@ -53,3 +53,40 @@ def test_timestamps_are_local(records):
     shown = widget._format_updated(now.strftime("%Y-%m-%d %H:%M:%S"))
     assert shown == f"Today {now.astimezone():%H:%M}"
     assert widget._format_updated("junk") == "junk"
+
+
+def test_wrong_password_keeps_the_dialog_open(records):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from shellsense.services.vault_service import VaultService
+    from shellsense.ui.dialogs import VaultPasswordDialog
+    dialog = VaultPasswordDialog("demo", VaultService.encrypt_value("s3cret", "pw"))
+    dialog.show()
+    QTest.keyClicks(dialog.pass_input, "nope")
+    QTest.keyClick(dialog.pass_input, Qt.Key.Key_Return)
+    assert dialog.isVisible() and not dialog.error_lbl.isHidden()
+    dialog.pass_input.setText("pw")
+    QTest.keyClick(dialog.pass_input, Qt.Key.Key_Return)
+    assert dialog.decrypted_text == "s3cret" and not dialog.isVisible()
+
+
+def test_unlock_is_confirmed_on_the_row(records, monkeypatch):
+    from PyQt6.QtWidgets import QDialog
+    from shellsense.ui import dialogs
+    widget, db = records
+    db.save_entry("vault", "github", "s3cret", sync_json=False)
+    widget.refresh_vault()
+
+    class Unlocked:
+        decrypted_text = "s3cret"
+
+        def __init__(self, *args):
+            pass
+
+        def exec(self):
+            return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(dialogs, "VaultPasswordDialog", Unlocked)
+    widget._on_vault_double_clicked(widget.vault_table.item(0, 0))
+    assert widget.vault_table.item(0, 1).text() == "Copied to clipboard"
+    assert "github" in widget.hint_label.text()

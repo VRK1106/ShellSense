@@ -1825,7 +1825,11 @@ class ViewerTabWidget(QFrame):
             cb = QApplication.clipboard()
             if cb:
                 cb.setText(dialog.decrypted_text)
-            self._notify_parent(f"🔓 Unlocked & copied '{key_name}' to clipboard!")
+            # The entry stays encrypted; say what happened on the row itself.
+            status = self.vault_table.item(item.row(), 1)
+            if status:
+                status.setText("Copied to clipboard")
+            self._notify_parent(f"Copied '{key_name}' to the clipboard.")
 
     def _on_vault_context_menu(self, pos: QPoint):
         item = self.vault_table.itemAt(pos)
@@ -2113,6 +2117,8 @@ class ViewerTabWidget(QFrame):
                 parent.show_result_message(text, show_actions=True, auto_hide=False)
                 return
             parent = parent.parent()
+        # The Hub window has no result area; use the hint line.
+        self.hint_label.setText(text)
 
     def _menu_stylesheet(self) -> str:
         return """

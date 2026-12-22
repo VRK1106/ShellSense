@@ -114,6 +114,10 @@ class VaultPasswordDialog(QDialog):
             }
         """)
         unlock_btn.clicked.connect(self.attempt_unlock)
+        # Enter belongs to the password field only; otherwise QDialog also
+        # "clicks" Cancel, closing the dialog before a wrong-password error is seen.
+        cancel_btn.setAutoDefault(False)
+        unlock_btn.setAutoDefault(False)
 
         btn_box.addStretch()
         btn_box.addWidget(cancel_btn)
