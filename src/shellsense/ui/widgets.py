@@ -3,14 +3,15 @@ import sys
 import threading
 from enum import Enum, auto
 from typing import Optional
-from PyQt6.QtWidgets import (
+from datetime import datetime, timezone
+from PyQt6.QtWidgets import (QStyleFactory, 
     QScrollArea, QLabel, QFrame, QLineEdit, QHBoxLayout, QVBoxLayout,
     QListWidget, QListWidgetItem, QSizePolicy, QFileDialog, QTabWidget,
     QTableWidget, QTableWidgetItem, QHeaderView, QMenu, QApplication, QDialog,
     QPushButton, QCheckBox, QComboBox, QWidget
 )
 from PyQt6.QtCore import Qt, QPoint, QEvent, pyqtSignal, QThread, QTimer
-from PyQt6.QtGui import QMouseEvent, QKeyEvent, QColor, QShortcut, QKeySequence
+from PyQt6.QtGui import QFont, QMouseEvent, QKeyEvent, QColor, QShortcut, QKeySequence
 from shellsense.core.logger import logger
 
 _ACTIVE_INFERENCE_WORKERS: set[QThread] = set()
@@ -1087,28 +1088,25 @@ class ViewerTabWidget(QFrame):
                 margin-bottom: 6px;
             }
             QTabBar::tab {
-                background: rgba(255, 255, 255, 0.04);
+                background: transparent;
                 color: #94a3b8;
-                padding: 7px 16px;
+                padding: 6px 12px;
                 border-radius: 7px;
-                margin-right: 6px;
+                margin-right: 4px;
                 font-family: 'Segoe UI Variable Text', 'Segoe UI', -apple-system, sans-serif;
                 font-size: 12px;
                 font-weight: 600;
-                border: 1px solid transparent;
             }
             QTabBar::tab:selected {
-                background: rgba(59, 130, 246, 0.2);
-                color: #93c5fd;
-                border: 1px solid rgba(59, 130, 246, 0.45);
+                background: rgba(255, 255, 255, 0.09);
+                color: #f8fafc;
             }
             QTabBar::tab:hover:!selected {
-                background: rgba(255, 255, 255, 0.08);
-                color: #f8fafc;
+                background: rgba(255, 255, 255, 0.05);
+                color: #e2e8f0;
             }
             QTableWidget {
                 background-color: transparent;
-                alternate-background-color: rgba(255, 255, 255, 0.03);
                 border: none;
                 color: #e2e8f0;
                 font-family: 'Segoe UI Variable Text', 'Segoe UI', -apple-system, sans-serif;
@@ -1129,15 +1127,13 @@ class ViewerTabWidget(QFrame):
                 border: none;
             }
             QHeaderView::section {
-                background-color: rgba(255, 255, 255, 0.03);
+                background-color: transparent;
                 color: #94a3b8;
                 padding: 6px 10px;
                 border: none;
                 border-bottom: 1px solid rgba(255, 255, 255, 0.08);
                 font-weight: 600;
                 font-size: 11px;
-                text-transform: uppercase;
-                letter-spacing: 0.5px;
             }
             QScrollBar:vertical {
                 background: transparent;
@@ -1164,7 +1160,7 @@ class ViewerTabWidget(QFrame):
         toolbar_layout.setSpacing(8)
 
         self.search_filter = QLineEdit(self)
-        self.search_filter.setPlaceholderText("🔍 Filter items in this tab...")
+        self.search_filter.setPlaceholderText("Search passwords")
         self.search_filter.setClearButtonEnabled(True)
         self.search_filter.setStyleSheet("""
             QLineEdit {
@@ -1184,7 +1180,7 @@ class ViewerTabWidget(QFrame):
         self.search_filter.textChanged.connect(self._on_filter_changed)
         toolbar_layout.addWidget(self.search_filter, stretch=1)
 
-        self.add_btn = QPushButton("+ Add Item", self)
+        self.add_btn = QPushButton("Add", self)
         self.add_btn.setStyleSheet("""
             QPushButton {
                 background-color: #2563eb;
@@ -1202,7 +1198,7 @@ class ViewerTabWidget(QFrame):
         self.add_btn.clicked.connect(self._on_add_clicked)
         toolbar_layout.addWidget(self.add_btn)
 
-        self.edit_btn = QPushButton("✏️ Edit", self)
+        self.edit_btn = QPushButton("Edit", self)
         self.edit_btn.setStyleSheet("""
             QPushButton {
                 background-color: rgba(255, 255, 255, 0.04);
@@ -1217,11 +1213,15 @@ class ViewerTabWidget(QFrame):
                 background-color: rgba(255, 255, 255, 0.08);
                 color: #ffffff;
             }
+            QPushButton:disabled {
+                background-color: transparent;
+                color: #64748b;
+            }
         """)
         self.edit_btn.clicked.connect(self._on_edit_clicked)
         toolbar_layout.addWidget(self.edit_btn)
 
-        self.del_btn = QPushButton("🗑️ Delete", self)
+        self.del_btn = QPushButton("Delete", self)
         self.del_btn.setStyleSheet("""
             QPushButton {
                 background-color: rgba(255, 255, 255, 0.04);
@@ -1237,11 +1237,16 @@ class ViewerTabWidget(QFrame):
                 border-color: rgba(239, 68, 68, 0.5);
                 color: #fca5a5;
             }
+            QPushButton:disabled {
+                background-color: transparent;
+                border-color: rgba(255, 255, 255, 0.08);
+                color: #64748b;
+            }
         """)
         self.del_btn.clicked.connect(self._on_delete_selected_clicked)
         toolbar_layout.addWidget(self.del_btn)
 
-        self.refresh_btn = QPushButton("🔄", self)
+        self.refresh_btn = QPushButton("Refresh", self)
         self.refresh_btn.setToolTip("Refresh data")
         self.refresh_btn.setStyleSheet("""
             QPushButton {
@@ -1268,7 +1273,7 @@ class ViewerTabWidget(QFrame):
         # Del deletes the selected row, but never while the user is typing in the filter box.
         del_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Delete), self)
         del_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-        del_shortcut.activated.connect(lambda: None if self.search_filter.hasFocus() else self._on_delete_selected_clicked())
+        del_shortcut.activated.connect(lambda: self._on_delete_selected_clicked() if self.del_btn.isEnabled() and not self.search_filter.hasFocus() else None)
 
         main_layout.addLayout(toolbar_layout)
 
@@ -1276,48 +1281,71 @@ class ViewerTabWidget(QFrame):
         self.tab_widget = QTabWidget(self)
 
         # Tab 0: Vault Passwords
-        self.vault_table = self._create_table(["Credential Name", "Protection Status", "Last Modified"])
-        self.vault_table.itemDoubleClicked.connect(self._on_vault_double_clicked)
+        self.vault_table = self._create_table(["Name", "Status", "Modified"])
+        self.vault_table.itemActivated.connect(self._on_vault_double_clicked)
         self.vault_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.vault_table.customContextMenuRequested.connect(self._on_vault_context_menu)
-        self.tab_widget.addTab(self.vault_table, "🔒 Vault Passwords")
+        self.tab_widget.addTab(self.vault_table, "Passwords")
 
         # Tab 1: File Shortcuts
-        self.shortcuts_table = self._create_table(["Shortcut Name", "Target File / Folder", "Last Modified"])
-        self.shortcuts_table.itemDoubleClicked.connect(self._on_shortcut_double_clicked)
+        self.shortcuts_table = self._create_table(["Name", "Target", "Modified"])
+        self.shortcuts_table.itemActivated.connect(self._on_shortcut_double_clicked)
         self.shortcuts_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.shortcuts_table.customContextMenuRequested.connect(self._on_shortcut_context_menu)
-        self.tab_widget.addTab(self.shortcuts_table, "📁 File Shortcuts")
+        self.tab_widget.addTab(self.shortcuts_table, "Shortcuts")
 
         # Tab 2: Terminal Commands
-        self.commands_table = self._create_table(["Command Alias", "Shell Command", "Last Modified"])
-        self.commands_table.itemDoubleClicked.connect(self._on_command_double_clicked)
+        self.commands_table = self._create_table(["Name", "Command", "Modified"])
+        self.commands_table.itemActivated.connect(self._on_command_double_clicked)
         self.commands_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.commands_table.customContextMenuRequested.connect(self._on_command_context_menu)
-        self.tab_widget.addTab(self.commands_table, "⚡ Terminal Commands")
+        self.tab_widget.addTab(self.commands_table, "Commands")
 
         # Tab 3: Preferences & Backup
         self.settings_tab = self._create_settings_tab()
-        self.tab_widget.addTab(self.settings_tab, "⚙️ Preferences & Backup")
+        self.tab_widget.addTab(self.settings_tab, "Preferences && Backup")
 
         main_layout.addWidget(self.tab_widget)
 
         # 3. Bottom Hints Bar
-        self.hint_label = QLabel("💡 Double-click to unlock/open • Right-click or use toolbar to edit/delete", self)
+        self.hint_label = QLabel(self._HINTS[0], self)
         self.hint_label.setStyleSheet("color: #94a3b8; font-size: 11px; padding: 2px 4px; border: none;")
         main_layout.addWidget(self.hint_label)
 
         # Connect currentChanged signal after all UI child widgets are created
         self.tab_widget.currentChanged.connect(self._on_tab_changed)
+        for table in (self.vault_table, self.shortcuts_table, self.commands_table):
+            table.itemSelectionChanged.connect(self._sync_actions)
+        self._sync_actions()
+
+    _HINTS = (
+        "Enter or double-click to unlock  •  Right-click for more",
+        "Enter or double-click to open  •  Right-click for more",
+        "Enter or double-click to run  •  Right-click for more",
+        "Startup, shell and backup settings are stored on this computer",
+    )
+    _NOUNS = ("passwords", "shortcuts", "commands")
+    _EMPTY = (
+        "No passwords yet.\nPress Add to store one.",
+        "No shortcuts yet.\nPress Add to link a file or folder.",
+        "No commands yet.\nPress Add to save one.",
+    )
 
     def _create_table(self, headers: list[str]) -> QTableWidget:
         table = QTableWidget(0, len(headers))
         table.setHorizontalHeaderLabels(headers)
+        # Fusion: the native style paints accent bars inside every selected cell.
+        style = QStyleFactory.create("Fusion")
+        if style:
+            style.setParent(table)
+            table.setStyle(style)
         hdr = table.horizontalHeader()
+        hdr.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        hdr.setHighlightSections(False)
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        hdr.resizeSection(0, 200)
+        hdr.resizeSection(0, 160)
         hdr.setMinimumSectionSize(110)
         table.verticalHeader().setVisible(False)
         table.verticalHeader().setDefaultSectionSize(36)
@@ -1325,8 +1353,52 @@ class ViewerTabWidget(QFrame):
         table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
-        table.setAlternatingRowColors(True)
+
+        empty = QLabel(table.viewport())
+        empty.setObjectName("EmptyState")
+        empty.setTextFormat(Qt.TextFormat.PlainText)
+        empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        empty.setWordWrap(True)
+        empty.setStyleSheet("color: #94a3b8; font-size: 13px; background: transparent; border: none;")
+        empty.setVisible(False)
+        QVBoxLayout(table.viewport()).addWidget(empty)
+        table.empty_label = empty
         return table
+
+    def _tables(self):
+        return (self.vault_table, self.shortcuts_table, self.commands_table)
+
+    def _sync_empty_state(self, table: QTableWidget):
+        """Show why a table has no visible rows: nothing saved, or nothing matching."""
+        idx = self._tables().index(table)
+        total = table.rowCount()
+        hidden = sum(table.isRowHidden(r) for r in range(total))
+        if total == 0:
+            table.empty_label.setText(self._EMPTY[idx])
+        elif hidden == total:
+            table.empty_label.setText(f"No {self._NOUNS[idx]} match “{self.search_filter.text().strip()}”.")
+        table.empty_label.setVisible(total == hidden)
+
+    def _sync_actions(self):
+        idx = self.tab_widget.currentIndex()
+        selected = False
+        if 0 <= idx < 3:
+            table = self._tables()[idx]
+            row = table.currentRow()
+            selected = row >= 0 and bool(table.selectedItems()) and not table.isRowHidden(row)
+        self.edit_btn.setEnabled(selected)
+        self.del_btn.setEnabled(selected)
+
+    @staticmethod
+    def _format_updated(value) -> str:
+        """SQLite stores UTC; show it in local time."""
+        try:
+            stamp = datetime.fromisoformat(str(value)[:19]).replace(tzinfo=timezone.utc).astimezone()
+        except ValueError:
+            return str(value or "")[:16]
+        if stamp.date() == datetime.now().date():
+            return f"Today {stamp:%H:%M}"
+        return f"{stamp:%d %b %Y}"
 
     def _create_settings_tab(self) -> QWidget:
         panel = QWidget()
@@ -1465,55 +1537,28 @@ class ViewerTabWidget(QFrame):
     def _on_tab_changed(self, idx: int):
         if hasattr(self, 'search_filter'):
             self.search_filter.clear()
-        if idx == 3:
-            if hasattr(self, 'search_filter'):
-                self.search_filter.setVisible(False)
-            if hasattr(self, 'add_btn'):
-                self.add_btn.setVisible(False)
-            if hasattr(self, 'edit_btn'):
-                self.edit_btn.setVisible(False)
-            if hasattr(self, 'del_btn'):
-                self.del_btn.setVisible(False)
-            if hasattr(self, 'hint_label'):
-                self.hint_label.setText("💡 Configure your local preferences, startup integration, and data backups")
-        else:
-            if hasattr(self, 'search_filter'):
-                self.search_filter.setVisible(True)
-            if hasattr(self, 'add_btn'):
-                self.add_btn.setVisible(True)
-            if hasattr(self, 'edit_btn'):
-                self.edit_btn.setVisible(True)
-            if hasattr(self, 'del_btn'):
-                self.del_btn.setVisible(True)
-            titles = ["credentials", "file shortcuts", "terminal commands"]
-            cat_name = titles[idx] if idx < len(titles) else "items"
-            if hasattr(self, 'search_filter'):
-                self.search_filter.setPlaceholderText(f"🔍 Filter {cat_name} in this tab...")
-            if hasattr(self, 'hint_label'):
-                self.hint_label.setText("💡 Double-click to unlock/open • Right-click or use toolbar to edit/delete")
+        is_records = idx != 3
+        for widget in (self.search_filter, self.add_btn, self.edit_btn, self.del_btn):
+            widget.setVisible(is_records)
+        self.hint_label.setText(self._HINTS[idx])
+        if is_records:
+            self.search_filter.setPlaceholderText(f"Search {self._NOUNS[idx]}")
+        self._sync_actions()
 
     def _on_filter_changed(self, query: str):
         idx = self.tab_widget.currentIndex()
-        table = None
-        if idx == 0:
-            table = self.vault_table
-        elif idx == 1:
-            table = self.shortcuts_table
-        elif idx == 2:
-            table = self.commands_table
-
-        if not table:
+        if not 0 <= idx < 3:
             return
-
+        table = self._tables()[idx]
         q = query.lower().strip()
         for r in range(table.rowCount()):
-            match = False
-            for c in range(table.columnCount()):
-                item = table.item(r, c)
-                if item and q in item.text().lower():
-                    match = True
-                    break
-            table.setRowHidden(r, not match if q else False)
+            match = any(
+                table.item(r, c) and q in table.item(r, c).text().lower()
+                for c in range(table.columnCount())
+            )
+            table.setRowHidden(r, bool(q) and not match)
+        self._sync_empty_state(table)
+        self._sync_actions()
 
     def _on_add_clicked(self):
         idx = self.tab_widget.currentIndex()
@@ -1656,20 +1701,20 @@ class ViewerTabWidget(QFrame):
             rows = db.get_vault_passwords()
             self.vault_table.setRowCount(0)
             if not rows:
-                self._set_empty_state(self.vault_table, "No credentials saved yet. Click '+ Add Item' to store a secret.")
+                self._sync_empty_state(self.vault_table)
                 return
 
             for row_idx, item in enumerate(rows):
                 self.vault_table.insertRow(row_idx)
                 key_name = item.get("key_name", "")
                 enc_val = item.get("encrypted_value", "")
-                updated_at = str(item.get("updated_at", ""))[:16]
+                updated_at = self._format_updated(item.get("updated_at", ""))
 
-                item_key = QTableWidgetItem(f"🔑 {key_name}")
+                item_key = QTableWidgetItem(key_name)
                 item_key.setData(Qt.ItemDataRole.UserRole, {"key_name": key_name, "encrypted_value": enc_val})
                 item_key.setForeground(QColor("#f8fafc"))
 
-                item_status = QTableWidgetItem("🔒 Protected (Double-click to Unlock)")
+                item_status = QTableWidgetItem("Locked")
                 item_status.setData(Qt.ItemDataRole.UserRole, {"key_name": key_name, "encrypted_value": enc_val})
                 item_status.setForeground(QColor("#93c5fd"))
 
@@ -1680,6 +1725,8 @@ class ViewerTabWidget(QFrame):
                 self.vault_table.setItem(row_idx, 0, item_key)
                 self.vault_table.setItem(row_idx, 1, item_status)
                 self.vault_table.setItem(row_idx, 2, item_date)
+            self._on_filter_changed(self.search_filter.text())
+            self._sync_empty_state(self.vault_table)
         except Exception as e:
             logger.error(f"Error refreshing vault table: {e}")
 
@@ -1690,16 +1737,16 @@ class ViewerTabWidget(QFrame):
             rows = db.get_file_shortcuts()
             self.shortcuts_table.setRowCount(0)
             if not rows:
-                self._set_empty_state(self.shortcuts_table, "No file shortcuts saved yet. Click '+ Add Item' to link a path.")
+                self._sync_empty_state(self.shortcuts_table)
                 return
 
             for row_idx, item in enumerate(rows):
                 self.shortcuts_table.insertRow(row_idx)
                 sc_name = item.get("shortcut_name", "")
                 file_path = item.get("file_path", "")
-                updated_at = str(item.get("updated_at", ""))[:16]
+                updated_at = self._format_updated(item.get("updated_at", ""))
 
-                item_name = QTableWidgetItem(f"📄 {sc_name}")
+                item_name = QTableWidgetItem(sc_name)
                 item_name.setData(Qt.ItemDataRole.UserRole, {"shortcut_name": sc_name, "file_path": file_path})
                 item_name.setForeground(QColor("#f8fafc"))
 
@@ -1714,6 +1761,8 @@ class ViewerTabWidget(QFrame):
                 self.shortcuts_table.setItem(row_idx, 0, item_name)
                 self.shortcuts_table.setItem(row_idx, 1, item_path)
                 self.shortcuts_table.setItem(row_idx, 2, item_date)
+            self._on_filter_changed(self.search_filter.text())
+            self._sync_empty_state(self.shortcuts_table)
         except Exception as e:
             logger.error(f"Error refreshing shortcuts table: {e}")
 
@@ -1724,22 +1773,23 @@ class ViewerTabWidget(QFrame):
             rows = db.get_terminal_commands()
             self.commands_table.setRowCount(0)
             if not rows:
-                self._set_empty_state(self.commands_table, "No custom commands saved yet. Click '+ Add Item' to register one.")
+                self._sync_empty_state(self.commands_table)
                 return
 
             for row_idx, item in enumerate(rows):
                 self.commands_table.insertRow(row_idx)
                 cmd_name = item.get("command_name", "")
                 cmd_str = item.get("command_string", "")
-                updated_at = str(item.get("updated_at", ""))[:16]
+                updated_at = self._format_updated(item.get("updated_at", ""))
 
-                item_name = QTableWidgetItem(f"⚡ {cmd_name}")
+                item_name = QTableWidgetItem(cmd_name)
                 item_name.setData(Qt.ItemDataRole.UserRole, {"command_name": cmd_name, "command_string": cmd_str})
                 item_name.setForeground(QColor("#f8fafc"))
 
                 item_cmd = QTableWidgetItem(cmd_str)
                 item_cmd.setData(Qt.ItemDataRole.UserRole, {"command_name": cmd_name, "command_string": cmd_str})
-                item_cmd.setForeground(QColor("#6ee7b7"))
+                item_cmd.setForeground(QColor("#e2e8f0"))
+                item_cmd.setFont(QFont("Consolas", 9))
 
                 item_date = QTableWidgetItem(updated_at)
                 item_date.setData(Qt.ItemDataRole.UserRole, {"command_name": cmd_name, "command_string": cmd_str})
@@ -1748,18 +1798,10 @@ class ViewerTabWidget(QFrame):
                 self.commands_table.setItem(row_idx, 0, item_name)
                 self.commands_table.setItem(row_idx, 1, item_cmd)
                 self.commands_table.setItem(row_idx, 2, item_date)
+            self._on_filter_changed(self.search_filter.text())
+            self._sync_empty_state(self.commands_table)
         except Exception as e:
             logger.error(f"Error refreshing commands table: {e}")
-
-    def _set_empty_state(self, table: QTableWidget, message: str):
-        table.clearSpans()
-        table.setRowCount(1)
-        item = QTableWidgetItem(f"ℹ️  {message}")
-        item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-        item.setFlags(Qt.ItemFlag.NoItemFlags)
-        item.setForeground(QColor("#94a3b8"))
-        table.setSpan(0, 0, 1, table.columnCount())
-        table.setItem(0, 0, item)
 
     def _get_row_data(self, table: QTableWidget, item: QTableWidgetItem) -> dict:
         if not item:
