@@ -12,6 +12,10 @@ SolidCompression=yes
 OutputDir=dist
 OutputBaseFilename=ShellSense_Setup_v1.6.0
 
+[InstallDelete]
+; Libraries an older version shipped and this one does not. User data never lives here.
+Type: filesandordirs; Name: "{app}\_internal"
+
 [Files]
 Source: "dist\ShellSense\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion

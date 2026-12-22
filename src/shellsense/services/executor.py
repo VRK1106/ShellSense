@@ -21,7 +21,26 @@ class CommandExecutor:
         "POWER_OFF": "Shut down your computer immediately",
         "RESTART": "Restart your computer immediately",
         "PROCESS_KILL": "Terminate running process",
+        "POWER_OFF_TIMER": "Shut down your computer later",
+        "SHUTDOWN_TIMER": "Shut down your computer later",
     }
+
+    @staticmethod
+    def shutdown_delay_seconds(user_text: str):
+        """Delay named in a scheduled-shutdown request, or None when there is none we understand."""
+        text = user_text.lower()
+        # "at 10 pm" or "22:30" is a clock time; reading it as 10 minutes would be wrong.
+        if re.search(r'\d\s*(?:[ap]\.?m\b|:|o\'?clock)|\bat\s+\d', text):
+            return None
+        nums = re.findall(r'\d+', text)
+        if not nums:
+            return None
+        value = int(nums[0])
+        if "hour" in text or "hr" in text:
+            value *= 3600
+        elif "sec" not in text:
+            value *= 60
+        return value if value <= 2592000 else None  # 30 days
 
     @classmethod
     def is_destructive(cls, intent: str) -> bool:
@@ -35,6 +54,14 @@ class CommandExecutor:
             nums = re.findall(r'\d+', user_text)
             pid = nums[0] if nums else "specified"
             return f"Force kill process PID {pid}"
+        if intent in ("POWER_OFF_TIMER", "SHUTDOWN_TIMER"):
+            seconds = cls.shutdown_delay_seconds(user_text)
+            if seconds is None:
+                return "Schedule a shutdown (no delay found; say for example 'shutdown in 30 minutes')"
+            hours, rest = divmod(seconds, 3600)
+            parts = [(hours, "hour"), (rest // 60, "minute"), (rest % 60, "second")]
+            delay = " ".join(f"{n} {unit}{'s' if n != 1 else ''}" for n, unit in parts if n) or "0 seconds"
+            return f"Shut down your computer in {delay}"
         return cls.DESTRUCTIVE_INTENTS.get(intent, intent.replace('_', ' ').title())
 
     @staticmethod
@@ -91,24 +118,11 @@ class CommandExecutor:
         try:
             # Handle specialized logic for certain intents
             if intent in ("POWER_OFF_TIMER", "SHUTDOWN_TIMER"):
-                nums = re.findall(r'\d+', user_text)
-                if nums:
-                    val = int(nums[0])
-                    if val < 0 or val > 2592000: # 30 days
-                        logger.error(f"Timer value {val} out of range.")
-                        return False
-                    lower_text = user_text.lower()
-                    # If user specifies hours, multiply by 3600; otherwise assume minutes and multiply by 60
-                    if "hour" in lower_text or "hr" in lower_text:
-                        seconds = str(val * 3600)
-                    elif "sec" in lower_text:
-                        seconds = str(val)
-                    else:
-                        seconds = str(val * 60)
-                    cmd_template = [x.replace("{s}", seconds) if "{s}" in x else x for x in cmd_template]
-                else:
-                    logger.error("Timer intent detected but no duration found in user text.")
+                seconds = CommandExecutor.shutdown_delay_seconds(user_text)
+                if seconds is None:
+                    logger.error("Timer intent detected but no usable delay found in user text.")
                     return False
+                cmd_template = [x.replace("{s}", str(seconds)) for x in cmd_template]
             
             elif intent == "PROCESS_KILL":
                 nums = re.findall(r'\d+', user_text)

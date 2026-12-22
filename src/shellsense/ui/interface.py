@@ -1167,8 +1167,12 @@ class ShellSenseUI(QWidget):
         from shellsense.core.preferences import set_pref
         self._welcome = WelcomeDialog(self.native_hotkey.name, self.native_hotkey.registered)
         self._welcome.accepted.connect(lambda: None if self.isVisible() else self.toggle_visibility("Welcome"))
-        self._welcome.finished.connect(lambda _: set_pref("welcomed", True))
         self.signaler.signal.connect(self._welcome.reject)
+
+        def finished(_):
+            set_pref("welcomed", True)
+            self.signaler.signal.disconnect(self._welcome.reject)
+        self._welcome.finished.connect(finished)
         self._welcome.show()
         self._welcome.activateWindow()
 

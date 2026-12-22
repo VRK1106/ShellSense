@@ -75,3 +75,23 @@ def test_fallback_hook_understands_every_hotkey_name():
 def test_installed_app_starts_without_a_script_argument(monkeypatch):
     monkeypatch.setattr(startup.sys, "frozen", True, raising=False)
     assert startup.launch_command().endswith('.exe"') and "main.py" not in startup.launch_command()
+
+
+@pytest.mark.parametrize("text, seconds, words", [
+    ("shutdown in 1 hour", 3600, "in 1 hour"),
+    ("shut down in 90 minutes", 5400, "in 1 hour 30 minutes"),
+    ("shutdown in 45 seconds", 45, "in 45 seconds"),
+])
+def test_scheduled_shutdown_asks_and_names_the_delay(text, seconds, words):
+    from shellsense.services.executor import CommandExecutor
+    for intent in ("POWER_OFF_TIMER", "SHUTDOWN_TIMER"):
+        assert CommandExecutor.is_destructive(intent)
+        assert CommandExecutor.get_destructive_description(intent, text).endswith(words)
+    assert CommandExecutor.shutdown_delay_seconds(text) == seconds
+
+
+@pytest.mark.parametrize("text", ["shutdown at 10 pm", "shutdown at 22:30", "shutdown at 10", "shutdown later"])
+def test_clock_times_never_become_a_short_delay(text, monkeypatch):
+    from shellsense.services import executor
+    monkeypatch.setattr(executor.subprocess, "Popen", lambda *a, **k: pytest.fail("must not run"))
+    assert not executor.CommandExecutor.execute("SHUTDOWN_TIMER", text)
