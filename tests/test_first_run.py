@@ -95,3 +95,16 @@ def test_clock_times_never_become_a_short_delay(text, monkeypatch):
     from shellsense.services import executor
     monkeypatch.setattr(executor.subprocess, "Popen", lambda *a, **k: pytest.fail("must not run"))
     assert not executor.CommandExecutor.execute("SHUTDOWN_TIMER", text)
+
+
+def test_late_feedback_reply_does_not_touch_a_newer_answer():
+    from shellsense.ui.interface import ShellSenseUI
+    window = SimpleNamespace(_feedback_request_id=2)  # any other attribute access would fail
+    ShellSenseUI.on_feedback_submitted(window, 1, True, True)
+
+
+def test_saved_shell_choice_picks_the_shell():
+    from shellsense.ui.widgets import DEFAULT_SHELL, build_shell_command
+    assert build_shell_command("dir", DEFAULT_SHELL)[0] == "powershell.exe"
+    assert build_shell_command("dir", "Command Prompt (cmd.exe)") == ["cmd.exe", "/c", "dir"]
+    assert build_shell_command("ls", "WSL (wsl.exe)")[0] == "wsl.exe"

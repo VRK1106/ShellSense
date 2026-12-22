@@ -17,6 +17,20 @@ from shellsense.core.logger import logger
 _ACTIVE_INFERENCE_WORKERS: set[QThread] = set()
 
 
+DEFAULT_SHELL = "PowerShell (powershell.exe)"
+
+
+def build_shell_command(cmd_str: str, shell_choice: str) -> list[str]:
+    choice = shell_choice.lower()
+    if "cmd.exe" in choice or "command prompt" in choice:
+        return ["cmd.exe", "/c", cmd_str]
+    if "bash.exe" in choice or "git bash" in choice:
+        return ["bash.exe", "-c", cmd_str]
+    if "wsl" in choice:
+        return ["wsl.exe", "sh", "-c", cmd_str]
+    return ["powershell.exe", "-NoProfile", "-Command", cmd_str]
+
+
 class CommandState(Enum):
     """Explicit progressive collection cycle states for TokenizedBar."""
     IDLE = auto()
@@ -1715,7 +1729,7 @@ class ViewerTabWidget(QFrame):
         self._refresh_settings()
 
     def _refresh_settings(self):
-        """The bar and the Records window each hold a copy of this screen; show what is really saved."""
+        """Show what is really saved."""
         from shellsense.core import startup
         from shellsense.core.hotkey import current_hotkey
         for widget in (self.hotkey_combo, self.startup_checkbox):
@@ -1931,7 +1945,7 @@ class ViewerTabWidget(QFrame):
 
     def _load_preferred_shell(self) -> str:
         from shellsense.core.preferences import get_pref
-        return get_pref("preferred_shell", "PowerShell (powershell.exe)")
+        return get_pref("preferred_shell", DEFAULT_SHELL)
 
     def _save_preferred_shell(self, shell_label: str):
         from shellsense.core.preferences import set_pref
@@ -1946,14 +1960,7 @@ class ViewerTabWidget(QFrame):
             if hasattr(self, "shell_combo")
             else self._load_preferred_shell()
         )
-        choice_lower = shell_choice.lower()
-        if "cmd.exe" in choice_lower or "command prompt" in choice_lower:
-            return ["cmd.exe", "/c", cmd_str]
-        if "bash.exe" in choice_lower or "git bash" in choice_lower:
-            return ["bash.exe", "-c", cmd_str]
-        if "wsl.exe" in choice_lower or "wsl" in choice_lower:
-            return ["wsl.exe", "sh", "-c", cmd_str]
-        return ["powershell.exe", "-NoProfile", "-Command", cmd_str]
+        return build_shell_command(cmd_str, shell_choice)
 
     def _on_command_double_clicked(self, item: QTableWidgetItem):
         data = self._get_row_data(self.commands_table, item)

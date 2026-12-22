@@ -15,14 +15,14 @@ import threading
 import keyboard
 import webbrowser
 from ctypes import windll, wintypes
-from PyQt6.QtWidgets import QApplication, QWidget, QLineEdit, QVBoxLayout, QSystemTrayIcon, QMenu, QLabel, QFrame, QHBoxLayout, QComboBox, QPushButton, QScrollArea, QGraphicsOpacityEffect, QDialog, QStyledItemDelegate, QCheckBox
+from PyQt6.QtWidgets import QApplication, QWidget, QLineEdit, QVBoxLayout, QSystemTrayIcon, QMenu, QLabel, QFrame, QHBoxLayout, QComboBox, QPushButton, QScrollArea, QGraphicsOpacityEffect, QDialog, QStyledItemDelegate, QCheckBox, QButtonGroup
 from PyQt6.QtGui import QIcon, QAction
 from PyQt6.QtCore import Qt, pyqtSignal, QObject, QTimer, QThread, QPropertyAnimation, QEvent
 
 from shellsense.services.brain_service import BrainService, get_brain
 from shellsense.services.math_parser import evaluate_math
 from shellsense.services.executor import CommandExecutor
-from shellsense.ui.widgets import ScrollableLabel, ViewerTabWidget, TokenizedBar, SuggestionsDropdown
+from shellsense.ui.widgets import DEFAULT_SHELL, build_shell_command, ScrollableLabel, ViewerTabWidget, TokenizedBar, SuggestionsDropdown
 from shellsense.ui.dialogs import VaultPasswordDialog, DestructiveConfirmDialog, WelcomeDialog
 from shellsense.core.logger import logger
 from shellsense.core.query_history import QueryHistory
@@ -46,6 +46,8 @@ _ACTIVE_PREDICT_WORKERS: set[QThread] = set()
 
 # One window width everywhere; the empty bar is the search row plus a one-line hint, so it never jumps.
 BASE_SIZE = (620, 88)
+
+FEEDBACK_NOTE = "Goes to the developer through Google Forms, without your name or email."
 
 
 def build_app_icon() -> QIcon:
@@ -119,20 +121,19 @@ class BrainPredictWorker(QThread):
                 self.prediction_ready.emit(self.request_id, self.query, "MODEL_UNAVAILABLE", 0.0)
 
 class ShellSenseUI(QWidget):
-    feedback_submitted_signal = pyqtSignal(bool)
+    feedback_submitted_signal = pyqtSignal(int, bool, bool)  # request id, sent online, saved on this PC
     
     def setFixedSize(self, *args):
         super().setFixedSize(*args)
         if hasattr(self, 'divider') and hasattr(self, 'result_label'):
             has_results = (self.result_label.isVisible() or 
                            self.timer_widget.isVisible() or 
-                           (hasattr(self, 'viewer_tabs') and self.viewer_tabs.isVisible()) or
                            (hasattr(self, 'alarm_widget') and self.alarm_widget.isVisible()) or
                            self.alert_widget.isVisible() or
                            (hasattr(self, 'conversion_widget') and self.conversion_widget.isVisible()) or
                            (hasattr(self, 'feedback_panel') and self.feedback_panel.isVisible()))
             self.divider.setVisible(has_results)
-            # An example prompt beside an answer, panel or the records hub is stale noise.
+            # An example prompt beside an answer or panel is stale noise.
             self._results_visible = has_results
             if hasattr(self, 'search_bar'):
                 self.search_bar.setPlaceholderText("" if has_results else getattr(self, 'current_suggestion', "") or TokenizedBar.DEFAULT_PLACEHOLDER)
@@ -140,7 +141,8 @@ class ShellSenseUI(QWidget):
                 self.hint_label.setVisible(not has_results and not getattr(self, '_preview_visible', False)
                                            and not (hasattr(self, 'translation_widget') and self.translation_widget.isVisible()))
             if hasattr(self, 'result_actions_widget'):
-                self.result_actions_widget.setVisible(self.result_label.isVisible() and not getattr(self, '_preview_visible', False))
+                self.result_actions_widget.setVisible(self.result_label.isVisible() and not getattr(self, '_preview_visible', False)
+                                                      and not (hasattr(self, 'feedback_panel') and self.feedback_panel.isVisible()))
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -656,7 +658,9 @@ class ShellSenseUI(QWidget):
         self._choices = re.findall(r"\d\. <b>(.*?)</b>", text) if "Multiple items match" in text else []
         
         if hasattr(self, 'feedback_panel'):
-            self.feedback_panel.setVisible(False)
+            self._reset_feedback()
+            self.result_feedback_btn.setText("Feedback")
+            self.result_feedback_btn.setEnabled(True)
             
         if hasattr(self, 'result_actions_widget'):
             self.result_actions_widget.setVisible(show_actions)
@@ -675,71 +679,50 @@ class ShellSenseUI(QWidget):
 
     def set_feedback_rating(self, rating):
         self.selected_rating = rating
-        for i, btn in enumerate(self.rating_buttons):
-            btn.setChecked(i + 1 == rating)
+        self.rating_buttons[rating - 1].setChecked(True)
+        self.feedback_submit_btn.setEnabled(True)
+        self.feedback_comment_input.setFocus()
 
-    def toggle_feedback_panel(self):
-        if not hasattr(self, 'feedback_panel'):
-            return
-            
-        is_visible = not self.feedback_panel.isVisible()
-        self.feedback_panel.setVisible(is_visible)
-        
-        if is_visible:
-            # Clear previous status/input
-            self.feedback_status_label.setVisible(False)
-            self.feedback_status_label.setText("")
-            self.feedback_comment_input.clear()
-            self.feedback_share_checkbox.setChecked(False)
-            self.selected_rating = None
-            for btn in self.rating_buttons:
-                btn.setChecked(False)
-                
-            self.setFixedSize(620, 400)
-            self.feedback_comment_input.setFocus()
-        else:
-            self.setFixedSize(620, 220)
-            
-        self.center_on_screen()
+    def _reset_feedback(self):
+        """Hide and empty the panel. A reply still on its way for the old request is then ignored."""
+        self._feedback_request_id += 1
+        self._feedback_close_timer.stop()
+        self.feedback_panel.setVisible(False)
+        self.feedback_panel.setEnabled(True)
+        self.selected_rating = None
+        self.rating_group.setExclusive(False)  # an exclusive group cannot be fully unchecked
+        for btn in self.rating_buttons:
+            btn.setChecked(False)
+        self.rating_group.setExclusive(True)
+        self.feedback_comment_input.clear()
+        self.feedback_share_checkbox.setChecked(False)
+        self.feedback_submit_btn.setText("Send")
+        self.feedback_submit_btn.setEnabled(False)
+        self._set_feedback_status()
 
-    def toggle_records_panel(self):
-        if not hasattr(self, 'viewer_tabs'):
-            return
-        is_visible = not self.viewer_tabs.isVisible()
-        self.viewer_tabs.setVisible(is_visible)
-        if is_visible:
-            self.viewer_tabs.refresh_all()
-            self.setFixedSize(700, 480)
-            self.viewer_tabs.setFixedHeight(340)
-        else:
-            self.setFixedSize(*BASE_SIZE)
+    def _set_feedback_status(self, text="", color="#94a3b8"):
+        self.feedback_status_label.setText(text or FEEDBACK_NOTE)
+        self.feedback_status_label.setStyleSheet(f"color: {color}; font-size: 12px;")
+
+    def open_feedback_panel(self):
+        self._reset_feedback()
+        self._height_before_feedback = self.height()
+        self.feedback_panel.setVisible(True)
+        extra = self.feedback_panel.sizeHint().height() - self.result_actions_widget.height()
+        self.setFixedSize(620, self._height_before_feedback + max(0, extra))
         self.center_on_screen()
+        self.rating_buttons[0].setFocus()
+
+    def close_feedback_panel(self):
+        """Back to the answer, at the size it had."""
+        self._reset_feedback()
+        self.setFixedSize(620, self._height_before_feedback)
+        self.center_on_screen()
+        self.search_bar.setFocus()
 
     def _resolve_shell_command(self, cmd: str) -> list[str]:
-        try:
-            viewer = getattr(self, 'viewer_tabs', None)
-            if viewer is not None and hasattr(viewer, '_build_shell_command'):
-                if hasattr(viewer, '_load_preferred_shell') and hasattr(viewer, 'shell_combo'):
-                    saved_shell = viewer._load_preferred_shell()
-                    idx = viewer.shell_combo.findText(saved_shell)
-                    if idx >= 0 and viewer.shell_combo.currentText() != saved_shell:
-                        viewer.shell_combo.blockSignals(True)
-                        viewer.shell_combo.setCurrentIndex(idx)
-                        viewer.shell_combo.blockSignals(False)
-                return viewer._build_shell_command(cmd)
-            from shellsense.ui import widgets as _widgets_mod
-            if hasattr(_widgets_mod, '_build_shell_command'):
-                return _widgets_mod._build_shell_command(cmd)
-            from shellsense.ui.widgets import ViewerTabWidget
-            if hasattr(ViewerTabWidget, '_build_shell_command'):
-                class _ShellHelper:
-                    pass
-                helper = _ShellHelper()
-                helper._load_preferred_shell = lambda: ViewerTabWidget._load_preferred_shell(helper)
-                return ViewerTabWidget._build_shell_command(helper, cmd)
-        except Exception as e:
-            logger.warning(f"Failed to build preferred shell command, using cmd fallback: {e}")
-        return ['cmd', '/c', cmd]
+        from shellsense.core.preferences import get_pref
+        return build_shell_command(cmd, get_pref("preferred_shell", DEFAULT_SHELL))
 
     def _on_command_bar_collected(self, payload: dict):
         cmd_type = payload.get("type")
@@ -757,12 +740,8 @@ class ShellSenseUI(QWidget):
                     self.show_result_message(f"<span style='color: #ef4444;'>Execution Error:</span> {e}", show_actions=True, auto_hide=False)
         elif cmd_type == "password":
             self.show_result_message(f"🔒 Password securely saved in SQLite Vault: <b>{payload.get('key')}</b>", show_actions=False, auto_hide=True)
-            if hasattr(self, 'viewer_tabs'):
-                self.viewer_tabs.refresh_all()
         elif cmd_type == "file":
             self.show_result_message(f"📁 File shortcut saved: <b>{payload.get('key')}</b>", show_actions=False, auto_hide=True)
-            if hasattr(self, 'viewer_tabs'):
-                self.viewer_tabs.refresh_all()
 
     def _on_intent_selected(self, candidate: dict):
         cand_type = candidate.get("type")
@@ -807,41 +786,6 @@ class ShellSenseUI(QWidget):
         title = candidate.get("title", "")
         self.show_result_message(f"⚡ Ready to execute: <code>{cmd}</code> (Press Enter to run)", show_actions=True, auto_hide=False)
 
-    def close_interactive_pane_and_show_feedback(self, query, category, output_msg):
-        # Hide interactive widgets
-        if hasattr(self, 'timer_widget'):
-            self.timer_widget.setVisible(False)
-        if hasattr(self, 'alarm_widget'):
-            self.alarm_widget.setVisible(False)
-        if hasattr(self, 'conversion_widget'):
-            self.conversion_widget.setVisible(False)
-        if hasattr(self, 'translation_widget'):
-            self.translation_widget.setVisible(False)
-        if hasattr(self, 'alert_widget'):
-            self.alert_widget.setVisible(False)
-            
-        # Store metadata for feedback
-        self.last_query = query
-        self.last_category = category
-        self.last_output = output_msg
-        
-        # Show feedback panel
-        if hasattr(self, 'feedback_panel'):
-            self.feedback_panel.setVisible(True)
-            self.feedback_status_label.setVisible(False)
-            self.feedback_status_label.setText("")
-            self.feedback_comment_input.clear()
-            self.feedback_share_checkbox.setChecked(False)
-            self.selected_rating = None
-            if hasattr(self, 'rating_buttons'):
-                for btn in self.rating_buttons:
-                    btn.setChecked(False)
-            
-            # Show a size appropriate for the search bar + feedback panel
-            self.setFixedSize(620, 290)
-            self.center_on_screen()
-            self.feedback_comment_input.setFocus()
-
     def _feedback_payload(self, comment: str) -> dict:
         """Query and answer can hold private text (snippets, paths), so they need the user's tick."""
         share = self.feedback_share_checkbox.isChecked()
@@ -854,18 +798,14 @@ class ShellSenseUI(QWidget):
         }
 
     def submit_feedback(self):
-        if not getattr(self, 'selected_rating', None):
-            self.feedback_status_label.setText("<span style='color: #ef4444;'>Please select a rating (1-5) before submitting.</span>")
-            self.feedback_status_label.setVisible(True)
+        if not self.selected_rating:
+            self._set_feedback_status("Pick a rating from 1 to 5 first.", "#f87171")
             return
 
-        comment = self.feedback_comment_input.text().strip()
-        
-        payload = self._feedback_payload(comment)
-        
-        self.feedback_status_label.setText("Submitting feedback...")
-        self.feedback_status_label.setStyleSheet("QLabel { color: #3b82f6; }")
-        self.feedback_status_label.setVisible(True)
+        payload = self._feedback_payload(self.feedback_comment_input.text().strip())
+        request_id = self._feedback_request_id
+        self.feedback_panel.setEnabled(False)  # one click sends one answer
+        self._set_feedback_status("Sending...")
         
         # Submit in background thread
         def run_submission():
@@ -895,7 +835,8 @@ class ShellSenseUI(QWidget):
                     logger.error(f"Failed to send feedback to Google Form: {e}")
                     success = False
             
-            # Save locally as fallback or primary if no URL
+            # Always keep a copy on this PC
+            saved = False
             import json
             from shellsense.core.config import USER_DIR
             local_log_path = os.path.join(USER_DIR, "feedback_log.json")
@@ -914,29 +855,29 @@ class ShellSenseUI(QWidget):
                 log_data.append(feedback_entry)
                 with open(local_log_path, "w", encoding="utf-8") as f:
                     json.dump(log_data, f, indent=4)
+                saved = True
             except Exception as e:
                 logger.error(f"Failed to save feedback log locally: {e}")
             
             # Thread-safe GUI notification via pyqtSignal
-            self.feedback_submitted_signal.emit(success)
+            self.feedback_submitted_signal.emit(request_id, success, saved)
             
         import threading
         threading.Thread(target=run_submission, daemon=True).start()
 
-    def on_feedback_submitted(self, success):
-        if success:
-            msg = "Thank you! Feedback submitted successfully."
-            style = "QLabel { color: #4cd964; }"
-        else:
-            msg = "Feedback saved locally. Thank you!"
-            style = "QLabel { color: #ff9500; }"
-            
-        self.feedback_status_label.setText(msg)
-        self.feedback_status_label.setStyleSheet(style)
-        self.feedback_status_label.setVisible(True)
-        
-        # Close the window after 1.5 seconds
-        QTimer.singleShot(1500, self.hide_and_clear)
+    def on_feedback_submitted(self, request_id, sent, saved):
+        if request_id != self._feedback_request_id:
+            return  # the user closed the panel or moved on; leave the window alone
+        if sent:
+            self._set_feedback_status("Thank you. Your feedback was sent.", "#4ade80")
+            self.result_feedback_btn.setText("Feedback sent")
+            self.result_feedback_btn.setEnabled(False)
+            self._feedback_close_timer.start()
+            return
+        self.feedback_panel.setEnabled(True)
+        self.feedback_submit_btn.setText("Try again")
+        self._set_feedback_status("Could not send it. " + ("A copy is saved on this PC." if saved else "Check your internet connection."),
+                                  "#fbbf24")
 
     def copy_result_and_close(self):
         text = self.result_label.text().strip()
@@ -966,8 +907,6 @@ class ShellSenseUI(QWidget):
         self.result_label.setVisible(False)
         if hasattr(self, 'result_actions_widget'):
             self.result_actions_widget.setVisible(False)
-        if hasattr(self, 'viewer_tabs'):
-            self.viewer_tabs.setVisible(False)
         if hasattr(self, 'timer_widget'):
             self.timer_widget.setVisible(False)
         if hasattr(self, 'alarm_widget'):
@@ -979,13 +918,7 @@ class ShellSenseUI(QWidget):
         if hasattr(self, 'translation_widget'):
             self.translation_widget.setVisible(False)
         if hasattr(self, 'feedback_panel'):
-            self.feedback_panel.setVisible(False)
-            self.feedback_comment_input.clear()
-            self.feedback_share_checkbox.setChecked(False)
-            self.selected_rating = None
-            if hasattr(self, 'rating_buttons'):
-                for btn in self.rating_buttons:
-                    btn.setChecked(False)
+            self._reset_feedback()
         self.setFixedSize(*BASE_SIZE)
         self.search_bar.clear()
         self.hide()
@@ -1400,6 +1333,9 @@ class ShellSenseUI(QWidget):
             QPushButton#SecondaryAction:hover {
                 color: #e2e8f0;
             }
+            QPushButton#SecondaryAction:disabled {
+                color: #4ade80;
+            }
         """)
         
         result_actions_layout = QHBoxLayout(self.result_actions_widget)
@@ -1408,14 +1344,9 @@ class ShellSenseUI(QWidget):
         
         result_actions_layout.addStretch()
         
-        self.result_records_btn = QPushButton("Records 📋", self.result_actions_widget)
-        self.result_records_btn.setObjectName("SecondaryAction")
-        self.result_records_btn.clicked.connect(self.toggle_records_panel)
-        result_actions_layout.addWidget(self.result_records_btn)
-
-        self.result_feedback_btn = QPushButton("Feedback 💬", self.result_actions_widget)
+        self.result_feedback_btn = QPushButton("Feedback", self.result_actions_widget)
         self.result_feedback_btn.setObjectName("SecondaryAction")
-        self.result_feedback_btn.clicked.connect(self.toggle_feedback_panel)
+        self.result_feedback_btn.clicked.connect(self.open_feedback_panel)
         result_actions_layout.addWidget(self.result_feedback_btn)
         
         self.result_close_btn = QPushButton("Close [Esc/Enter]", self.result_actions_widget)
@@ -1424,14 +1355,6 @@ class ShellSenseUI(QWidget):
         
         container_layout.addWidget(self.result_actions_widget)
 
-        # 5c. SQLite Viewer Tabs for Vault, Shortcuts, Commands
-        self.viewer_tabs = ViewerTabWidget(self.container)
-        self.viewer_tabs.hotkey_changed.connect(self.change_hotkey)
-        self.viewer_tabs.wire_to_bar(self.search_bar)
-        self.viewer_tabs.setVisible(False)
-        self.viewer_tabs.setFixedHeight(340)
-        container_layout.addWidget(self.viewer_tabs)
-        
         # Build interactive Timer form widget
         self.timer_widget = QFrame(self.container)
         self.timer_widget.setObjectName("TimerWidget")
@@ -1975,7 +1898,7 @@ class ShellSenseUI(QWidget):
         btn_layout.addWidget(self.snooze_custom_btn)
         
         self.snooze_close_btn = QPushButton("Close", self.alert_widget)
-        self.snooze_close_btn.clicked.connect(lambda: self.close_interactive_pane_and_show_feedback("snooze", "Snooze", "Snooze Alert Closed"))
+        self.snooze_close_btn.clicked.connect(self.hide_and_clear)
         btn_layout.addWidget(self.snooze_close_btn)
         
         alert_layout.addLayout(btn_layout)
@@ -2025,6 +1948,13 @@ class ShellSenseUI(QWidget):
                 background-color: rgba(0, 122, 255, 180);
                 border-color: rgba(0, 122, 255, 255);
             }
+            QPushButton:focus, QLineEdit:focus {
+                border-color: rgba(59, 130, 246, 0.8);
+                outline: none;
+            }
+            QPushButton:disabled {
+                color: rgba(255, 255, 255, 0.35);
+            }
         """)
 
         feedback_layout = QVBoxLayout(self.feedback_panel)
@@ -2035,13 +1965,22 @@ class ShellSenseUI(QWidget):
         rating_row = QHBoxLayout()
         rating_row.setSpacing(6)
         
-        rate_title = QLabel("Rate this result (1 poor, 5 great):", self.feedback_panel)
+        rate_title = QLabel("How good was this answer?", self.feedback_panel)
         rate_title.setStyleSheet("font-weight: 500; color: #ffffff;")
         rating_row.addWidget(rate_title)
         rating_row.addStretch()
 
         self.rating_buttons = []
+        self.rating_group = QButtonGroup(self.feedback_panel)
         self.selected_rating = None
+        self._feedback_request_id = 0
+        self._height_before_feedback = BASE_SIZE[1]
+        self._feedback_close_timer = QTimer(self)
+        self._feedback_close_timer.setSingleShot(True)
+        self._feedback_close_timer.setInterval(1500)
+        self._feedback_close_timer.timeout.connect(self.close_feedback_panel)
+        rating_ends = {1: "1, poor", 5: "5, great"}
+        rating_row.addWidget(QLabel("Poor", self.feedback_panel))
 
         # Build 1-5 rating buttons
         for i in range(1, 6):
@@ -2049,12 +1988,13 @@ class ShellSenseUI(QWidget):
             btn.setCheckable(True)
             btn.setFixedWidth(30)
             btn.setFixedHeight(30)
-            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.setAccessibleName(f"Rating {rating_ends.get(i, i)}")
             btn.setStyleSheet("""
                 QPushButton {
                     background-color: rgba(255, 255, 255, 15);
                     border: 1px solid rgba(255, 255, 255, 0.15);
                     border-radius: 15px;
+                    padding: 0;
                     color: white;
                     font-weight: bold;
                 }
@@ -2067,12 +2007,15 @@ class ShellSenseUI(QWidget):
                     color: white;
                 }
                 QPushButton:focus {
+                    border: 2px solid #60a5fa;
                     outline: none;
                 }
             """)
             btn.clicked.connect(lambda checked, r=i: self.set_feedback_rating(r))
             rating_row.addWidget(btn)
             self.rating_buttons.append(btn)
+            self.rating_group.addButton(btn)
+        rating_row.addWidget(QLabel("Great", self.feedback_panel))
 
         feedback_layout.addLayout(rating_row)
 
@@ -2081,13 +2024,17 @@ class ShellSenseUI(QWidget):
         comment_row.setSpacing(8)
 
         self.feedback_comment_input = QLineEdit(self.feedback_panel)
-        self.feedback_comment_input.setPlaceholderText("How can we improve this result? (Optional)")
+        self.feedback_comment_input.setPlaceholderText("What should be better? (optional)")
         comment_row.addWidget(self.feedback_comment_input)
 
-        self.feedback_submit_btn = QPushButton("Submit", self.feedback_panel)
+        self.feedback_submit_btn = QPushButton("Send", self.feedback_panel)
         self.feedback_submit_btn.clicked.connect(self.submit_feedback)
         self.feedback_comment_input.returnPressed.connect(self.submit_feedback)
         comment_row.addWidget(self.feedback_submit_btn)
+
+        self.feedback_cancel_btn = QPushButton("Cancel", self.feedback_panel)
+        self.feedback_cancel_btn.clicked.connect(self.close_feedback_panel)
+        comment_row.addWidget(self.feedback_cancel_btn)
         
         feedback_layout.addLayout(comment_row)
 
@@ -2095,16 +2042,10 @@ class ShellSenseUI(QWidget):
         self.feedback_share_checkbox.setStyleSheet("color: #e2e8f0; font-size: 12px;")
         feedback_layout.addWidget(self.feedback_share_checkbox)
 
-        privacy_note = QLabel("Goes to the developer through Google Forms. Your name and email are never sent.",
-                              self.feedback_panel)
-        privacy_note.setStyleSheet("color: #94a3b8; font-size: 12px;")
-        feedback_layout.addWidget(privacy_note)
-
-        # Status label
+        # One line for the privacy note and the sending status, so the panel never changes height.
         self.feedback_status_label = QLabel("", self.feedback_panel)
-        self.feedback_status_label.setStyleSheet("color: rgba(255, 255, 255, 180); font-size: 12px; font-style: italic;")
-        self.feedback_status_label.setVisible(False)
         feedback_layout.addWidget(self.feedback_status_label)
+        self._reset_feedback()
 
         container_layout.addWidget(self.feedback_panel)
 
@@ -2135,12 +2076,12 @@ class ShellSenseUI(QWidget):
             # A live preview is showing: keep the window steady; the debounced update refreshes it.
             return
         self._preview_visible = False
-        if self.result_label.isVisible() or (hasattr(self, 'result_actions_widget') and self.result_actions_widget.isVisible()) or (hasattr(self, 'viewer_tabs') and self.viewer_tabs.isVisible()):
+        if self.result_label.isVisible() or (hasattr(self, 'result_actions_widget') and self.result_actions_widget.isVisible()):
             self.result_label.setVisible(False)
+            if hasattr(self, 'feedback_panel'):
+                self._reset_feedback()
             if hasattr(self, 'result_actions_widget'):
                 self.result_actions_widget.setVisible(False)
-            if hasattr(self, 'viewer_tabs'):
-                self.viewer_tabs.setVisible(False)
             if hasattr(self, 'divider'):
                 self.divider.setVisible(False)
             self.setFixedSize(*BASE_SIZE)
@@ -2657,7 +2598,7 @@ class ShellSenseUI(QWidget):
             if hasattr(self, 'alert_widget'):
                 self.alert_widget.setVisible(False)
             if hasattr(self, 'feedback_panel'):
-                self.feedback_panel.setVisible(False)
+                self._reset_feedback()
             self.hide()
             if hasattr(self, 'placeholder_timer'):
                 self.placeholder_timer.stop()
@@ -2683,7 +2624,7 @@ class ShellSenseUI(QWidget):
             if hasattr(self, 'alert_widget'):
                 self.alert_widget.setVisible(False)
             if hasattr(self, 'feedback_panel'):
-                self.feedback_panel.setVisible(False)
+                self._reset_feedback()
             # Setup placeholder rotation from cached pool
             if not hasattr(self, 'suggestion_pool') or not self.suggestion_pool:
                 self.refresh_suggestion_pool()
@@ -2779,6 +2720,11 @@ class ShellSenseUI(QWidget):
                         self._history_shown = recalled
                         self.search_bar.setText(recalled)
                     return True
+
+        if (event.type() == QEvent.Type.KeyPress and watched in getattr(self, 'rating_buttons', ())
+                and Qt.Key.Key_1 <= event.key() <= Qt.Key.Key_5):
+            self.set_feedback_rating(event.key() - Qt.Key.Key_0)
+            return True
 
         if event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
             if (

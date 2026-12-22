@@ -75,7 +75,7 @@ There is no account, and your records stay on your PC. ShellSense uses the inter
 |---|---|---|
 | Currency rates are over a day old | Nothing about you | open.er-api.com |
 | You translate a phrase the app does not know | The phrase and the languages | mymemory.translated.net |
-| You press Submit in Feedback | Rating, comment and result type. What you typed and the answer only if you tick the box. Never your name or email. | Google Forms |
+| You press Send in Feedback | Rating, comment and result type. What you typed and the answer only if you tick the box. Never your name or email. | Google Forms |
 | You turn on cloud sync with `SHELLSENSE_CLOUD_SYNC=1` and your own Firebase key (off by default) | Your records | Your Firebase project |
 
 ## Tests
