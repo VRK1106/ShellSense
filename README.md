@@ -2,7 +2,7 @@
 
 A keyboard-first command palette for Windows 10/11. Press a hotkey, type, get an answer, press Enter to copy it.
 
-![ShellSense v1.6.1](https://img.shields.io/badge/ShellSense-v1.6.1-blueviolet)
+![ShellSense v1.7.0](https://img.shields.io/badge/ShellSense-v1.7.0-blueviolet)
 ![Platform: Windows](https://img.shields.io/badge/Platform-Windows-0078D6)
 ![UI: PyQt6](https://img.shields.io/badge/UI-PyQt6-41CD52)
 ![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-green)
